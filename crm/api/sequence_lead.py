@@ -154,6 +154,122 @@ def set_state(enrollment, action):
 	return for_lead(enr.lead)
 
 
+# --- Follow-Up Nudges --------------------------------------------------------
+# Exe, 2026-11-26: Follow Up leads a rep has spoken to but who went quiet had no
+# sequence at all (100 of 125 never enrolled; the Today board just nagged them
+# daily). Called No Answer leads get automatic texts in Long-Term Follow-Up;
+# these get their own long-term texts, worded as picking the conversation back
+# up. A rep moves a lead in by hand from the Sequences card (never automatic).
+#
+# Moving a lead in is the rep saying "I'm done chasing this one myself":
+# - its other running/paused enrollments are Stopped (their engine tasks go),
+# - the rep's own open tasks on it are Canceled, because the runner never texts
+#   a lead with an open rep task (deploy repo, Germán 2026-11-24) and the nudges
+#   would otherwise wait forever behind an old "call back" to-do.
+# A seller reply pauses it (sequence-events webhook) and a status change out of
+# Follow Up pauses it (sequence_status), like every other sequence. Booking a
+# new task later only holds the texts until it is closed.
+
+NUDGE_SEQUENCE = "Follow-Up Nudges"
+LIVE = ("Active", "Paused")
+
+
+def nudge_allowed(lead_status, allowed_statuses, enabled, converted, existing_status) -> bool:
+	"""Pure: may this lead be moved into the nudges now?"""
+	if not enabled or converted:
+		return False
+	if allowed_statuses and (lead_status or "") not in allowed_statuses:
+		return False
+	return existing_status not in LIVE
+
+
+def _nudge_state(lead):
+	seq = frappe.db.get_value("CRM Sequence", NUDGE_SEQUENCE, ["enabled", "lead_statuses"], as_dict=True)
+	row = frappe.db.get_value("CRM Lead", lead, ["status", "converted"], as_dict=True)
+	existing = frappe.db.get_value(
+		"CRM Sequence Enrollment", {"lead": lead, "sequence": NUDGE_SEQUENCE}, ["name", "status"], as_dict=True
+	)
+	ok = bool(seq and row) and nudge_allowed(
+		row.status,
+		sb.parse_statuses(seq.lead_statuses),
+		seq.enabled,
+		row.converted,
+		existing.status if existing else None,
+	)
+	return ok, existing
+
+
+def _open_rep_tasks(lead) -> list:
+	return frappe.get_all(
+		"CRM Task",
+		filters={
+			"reference_doctype": "CRM Lead",
+			"reference_docname": lead,
+			# the runner's has_open_rep_task test, exactly
+			"owner": ["!=", "Administrator"],
+			"status": ["not in", list(sb.CLOSED)],
+		},
+		pluck="name",
+	)
+
+
+@frappe.whitelist()
+def nudge_offer(lead):
+	"""The card's "Move to Follow-Up Nudges" offer, or None when it doesn't apply."""
+	frappe.has_permission("CRM Lead", "read", lead, throw=True)
+	ok, _existing = _nudge_state(lead)
+	if not ok:
+		return None
+	return {"sequence": NUDGE_SEQUENCE, "open_tasks": len(_open_rep_tasks(lead))}
+
+
+@frappe.whitelist(methods=["POST"])
+def start_nudges(lead):
+	"""Move a Follow Up lead into Follow-Up Nudges (see the note above)."""
+	_check(lead)
+	ok, existing = _nudge_state(lead)
+	if not ok:
+		status = frappe.db.get_value("CRM Lead", lead, "status")
+		frappe.throw("{0} can't start for this lead (status {1}).".format(NUDGE_SEQUENCE, status))
+	user = frappe.session.user
+	now = now_datetime()
+	for r in frappe.get_all(
+		"CRM Sequence Enrollment",
+		filters={"lead": lead, "status": ["in", list(LIVE)], "sequence": ["!=", NUDGE_SEQUENCE]},
+		fields=["name", "sequence"],
+	):
+		frappe.db.set_value(
+			"CRM Sequence Enrollment",
+			r.name,
+			{"status": "Stopped", "last_log": "{0} stopped: moved to {1} by {2}".format(now, NUDGE_SEQUENCE, user)},
+		)
+	sb.cancel_engine_tasks(lead)
+	tasks = _open_rep_tasks(lead)
+	for name in tasks:
+		frappe.db.set_value("CRM Task", name, "status", "Canceled")
+	log = "{0} enrolled: moved by {1}".format(now, user)
+	if tasks:
+		log += "; canceled rep tasks " + ",".join(tasks)
+	if existing:
+		# one enrollment per lead and sequence: a Stopped/Completed run starts over
+		frappe.db.set_value(
+			"CRM Sequence Enrollment",
+			existing.name,
+			{"status": "Active", "current_step": 0, "next_run": None, "last_log": log},
+		)
+	else:
+		frappe.get_doc(
+			{
+				"doctype": "CRM Sequence Enrollment",
+				"lead": lead,
+				"sequence": NUDGE_SEQUENCE,
+				"status": "Active",
+				"last_log": log,
+			}
+		).insert(ignore_permissions=True)
+	return for_lead(lead)
+
+
 def should_cancel_tasks(action, other_active, nxt) -> bool:
 	"""Pure: cancel the engine's open tasks when nothing else is running — for a
 	move, the sequence just entered doesn't count."""

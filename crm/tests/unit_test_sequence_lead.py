@@ -97,5 +97,82 @@ class SetStateTests(unittest.TestCase):
 			sl.set_state("ENR-1", "bogus")
 
 
+class NudgeTests(unittest.TestCase):
+	"""Follow-Up Nudges: a rep moves a quiet Follow Up lead in by hand."""
+
+	def patch(self, obj, name, value):
+		orig = getattr(obj, name)
+		setattr(obj, name, value)
+		self.addCleanup(setattr, obj, name, orig)
+
+	def test_nudge_allowed(self):
+		ok = sl.nudge_allowed
+		self.assertTrue(ok("Follow Up", ["Follow Up"], 1, 0, None))
+		self.assertTrue(ok("Follow Up", ["Follow Up"], 1, 0, "Stopped"))
+		self.assertTrue(ok("Follow Up", ["Follow Up"], 1, 0, "Completed"))
+		self.assertFalse(ok("Follow Up", ["Follow Up"], 1, 0, "Active"))
+		self.assertFalse(ok("Follow Up", ["Follow Up"], 1, 0, "Paused"))
+		self.assertFalse(ok("Called No Answer", ["Follow Up"], 1, 0, None))
+		self.assertFalse(ok("Follow Up", ["Follow Up"], 0, 0, None))
+		self.assertFalse(ok("Follow Up", ["Follow Up"], 1, 1, None))
+
+	def _setup(self, existing=None, tasks=("TASK-9",)):
+		self.writes, self.inserted, self.canceled = [], [], []
+
+		def get_value(dt, filters, fields=None, as_dict=False):
+			if dt == "CRM Sequence":
+				return SimpleNamespace(enabled=1, lead_statuses="Follow Up")
+			if dt == "CRM Lead":
+				return SimpleNamespace(status="Follow Up", converted=0) if as_dict else "Follow Up"
+			return existing
+
+		def get_all(dt, filters=None, **k):
+			if dt == "CRM Task":
+				return list(tasks)
+			return [SimpleNamespace(name="ENR-LT", sequence="Long-Term Follow-Up")]
+
+		class Doc(dict):
+			def insert(inner, **k):
+				self.inserted.append(dict(inner))
+
+		self.patch(shim.db, "get_value", get_value)
+		self.patch(shim.db, "set_value", lambda dt, name, *a, **k: self.writes.append((dt, name, a)))
+		self.patch(shim, "get_all", get_all)
+		self.patch(shim, "get_doc", lambda d: Doc(d))
+		self.patch(sb, "cancel_engine_tasks", lambda lead: self.canceled.append(lead) or [])
+		self.patch(sl, "for_lead", lambda lead: ["refreshed", lead])
+
+	def test_offer(self):
+		self._setup()
+		self.assertEqual(sl.nudge_offer("LEAD-1"), {"sequence": "Follow-Up Nudges", "open_tasks": 1})
+		self._setup(existing=SimpleNamespace(name="ENR-N", status="Paused"))
+		self.assertIsNone(sl.nudge_offer("LEAD-1"))
+
+	def test_start_enrolls_stops_others_and_clears_rep_tasks(self):
+		self._setup()
+		self.assertEqual(sl.start_nudges("LEAD-1"), ["refreshed", "LEAD-1"])
+		self.assertEqual(self.inserted[0]["sequence"], "Follow-Up Nudges")
+		self.assertEqual(self.inserted[0]["status"], "Active")
+		self.assertIn("canceled rep tasks TASK-9", self.inserted[0]["last_log"])
+		stops = [w for w in self.writes if w[0] == "CRM Sequence Enrollment"]
+		self.assertEqual(stops[0][1], "ENR-LT")
+		self.assertEqual(stops[0][2][0]["status"], "Stopped")
+		self.assertIn(("CRM Task", "TASK-9", ("status", "Canceled")), self.writes)
+		self.assertEqual(self.canceled, ["LEAD-1"])
+
+	def test_start_restarts_a_stopped_run(self):
+		self._setup(existing=SimpleNamespace(name="ENR-N", status="Stopped"), tasks=())
+		sl.start_nudges("LEAD-1")
+		self.assertEqual(self.inserted, [])
+		restart = [w for w in self.writes if w[1] == "ENR-N"][0][2][0]
+		self.assertEqual((restart["status"], restart["current_step"], restart["next_run"]), ("Active", 0, None))
+
+	def test_start_refused_while_running(self):
+		self._setup(existing=SimpleNamespace(name="ENR-N", status="Active"))
+		with self.assertRaises(shim.ValidationError):
+			sl.start_nudges("LEAD-1")
+		self.assertEqual(self.inserted, [])
+
+
 if __name__ == "__main__":
 	unittest.main()
