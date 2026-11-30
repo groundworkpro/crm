@@ -60,13 +60,27 @@ def reason(log) -> str:
 	return ""
 
 
-def actions_for(status, nxt, already_in_next, other_live=False) -> list:
+def fits_status(lead_status, allowed) -> bool:
+	"""Pure: does a sequence with these lead_statuses run for a lead in
+	`lead_status`? Blank list = any status."""
+	return not allowed or (lead_status or "") in allowed
+
+
+def actions_for(status, nxt, already_in_next, other_live=False, fits=True, next_fits=True) -> list:
 	"""Pure: what the card offers for an enrollment.
 
 	A Stopped one can be resumed where it left off (Dennis, 2026-11-30: stopped
 	Long-Term Follow-Up by accident and the buttons were gone), but only while no
 	other sequence is running or paused on the lead — two at once would double
-	the texts. Completed ones are done."""
+	the texts. Completed ones are done.
+
+	Only sequences that run in the lead's current status get buttons (Exe,
+	2026-11-30): a Called No Answer lead shows resume/stop for its Called No
+	Answer sequences, a Follow Up lead only the Follow-Up Nudges choices. The
+	others would be paused by the runner anyway; they are listed, without
+	buttons. "Move to <next>" is likewise offered only when the next one fits."""
+	if not fits:
+		return []
 	if status == "Active":
 		out = ["pause", "stop"]
 	elif status == "Paused":
@@ -75,13 +89,28 @@ def actions_for(status, nxt, already_in_next, other_live=False) -> list:
 		return ["resume"]
 	else:
 		return []
-	if nxt and not already_in_next:
+	if nxt and not already_in_next and next_fits:
 		out.insert(0, "move_next")
 	return out
 
 
 def _check(lead):
 	frappe.has_permission("CRM Lead", "write", lead, throw=True)
+
+
+def _blocking(rows, lead_status) -> list:
+	"""Names of the enrollments that block resuming a Stopped one: Active ones,
+	and Paused ones that run in the lead's current status (a rep could resume
+	them). One Paused for another status stays paused: nothing auto-resumes."""
+	return [
+		r.name
+		for r in rows
+		if r.status == "Active" or (r.status == "Paused" and fits_status(lead_status, _statuses(r.sequence)))
+	]
+
+
+def _statuses(sequence) -> list:
+	return sb.parse_statuses(frappe.db.get_value("CRM Sequence", sequence, "lead_statuses"))
 
 
 def _check_can_run(lead, sequence):
@@ -109,7 +138,8 @@ def for_lead(lead):
 		order_by="creation desc",
 	)
 	enrolled = {r.sequence for r in rows}
-	live = [r.name for r in rows if r.status in LIVE]
+	lead_status = frappe.db.get_value("CRM Lead", lead, "status")
+	live = _blocking(rows, lead_status)
 	out = []
 	for r in rows:
 		try:
@@ -119,6 +149,8 @@ def for_lead(lead):
 		except frappe.DoesNotExistError:
 			groups, nxt = [], None
 		done, total = progress(r.current_step, groups)
+		fits = fits_status(lead_status, _statuses(r.sequence))
+		next_fits = bool(nxt) and fits_status(lead_status, _statuses(nxt))
 		out.append(
 			{
 				"name": r.name,
@@ -130,7 +162,11 @@ def for_lead(lead):
 				"reason": reason(r.last_log),
 				"last_log": r.last_log,
 				"then_enroll": nxt,
-				"actions": actions_for(r.status, nxt, nxt in enrolled, bool([n for n in live if n != r.name])),
+				"fits": fits,
+				"runs_in": _statuses(r.sequence),
+				"actions": actions_for(
+					r.status, nxt, nxt in enrolled, bool([n for n in live if n != r.name]), fits, next_fits
+				),
 			}
 		)
 	return out
@@ -145,19 +181,21 @@ def set_state(enrollment, action):
 	_check(enr.lead)
 	user = frappe.session.user
 	now = now_datetime()
-	others_live = frappe.get_all(
+	others = frappe.get_all(
 		"CRM Sequence Enrollment",
 		filters={"lead": enr.lead, "status": ["in", list(LIVE)], "name": ["!=", enr.name]},
-		pluck="sequence",
+		fields=["name", "sequence", "status"],
 	)
+	others_live = [r.sequence for r in others if r.name in _blocking(others, frappe.db.get_value("CRM Lead", enr.lead, "status"))]
 	if enr.status == "Stopped" and action == "resume" and others_live:
 		frappe.throw("{0} is still running on this lead. Stop it first.".format(others_live[0]))
+	if action == "resume":
+		# names the lead's status when that is why it can't resume
+		_check_can_run(enr.lead, enr.sequence)
 	if action not in actions_for(enr.status, sb.next_sequence(enr.sequence), False, bool(others_live)):
 		frappe.throw("This sequence is {0}; it can't be changed that way.".format(enr.status))
 
 	if action == "resume":
-		if enr.status == "Stopped":
-			_check_can_run(enr.lead, enr.sequence)
 		vals = {"status": "Active", "last_log": "{0} resumed: by {1}".format(now, user)}
 		# a step overdue for weeks would fire at once; that is the step the rep is
 		# resuming. A Stopped one picks up at the step after the last one it ran.

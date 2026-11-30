@@ -46,6 +46,13 @@ class PureTests(unittest.TestCase):
 		# a Stopped one can be resumed unless another sequence is live on the lead
 		self.assertEqual(sl.actions_for("Stopped", "Long-Term Follow-Up", False), ["resume"])
 		self.assertEqual(sl.actions_for("Stopped", None, False, other_live=True), [])
+		# only sequences for the lead's current status get buttons
+		self.assertEqual(sl.actions_for("Stopped", None, False, fits=False), [])
+		self.assertEqual(sl.actions_for("Active", None, False, fits=False), [])
+		self.assertEqual(sl.actions_for("Paused", "LT", False, next_fits=False), ["resume", "stop"])
+		self.assertTrue(sl.fits_status("Called No Answer", ["New", "Called No Answer"]))
+		self.assertFalse(sl.fits_status("Follow Up", ["New", "Called No Answer"]))
+		self.assertTrue(sl.fits_status("Follow Up", []))
 		self.assertEqual(sl.actions_for("Completed", None, False), [])
 
 	def test_should_cancel_tasks(self):
@@ -106,7 +113,9 @@ class SetStateTests(unittest.TestCase):
 	def _lead(self, status="Called No Answer", converted=0, statuses="New\nCalled No Answer"):
 		def get_value(dt, name, fields=None, as_dict=False):
 			if dt == "CRM Lead":
-				return SimpleNamespace(status=status, converted=converted)
+				return status if fields == "status" else SimpleNamespace(status=status, converted=converted)
+			if name == "Follow-Up Nudges":
+				return "Follow Up"
 			return statuses
 
 		self.patch(shim.db, "get_value", get_value)
@@ -119,14 +128,28 @@ class SetStateTests(unittest.TestCase):
 		self.assertIn("resumed: by", self.writes[0][1]["last_log"])
 		self.assertEqual(self.canceled, [])
 
+	def test_resume_paused_refused_outside_statuses(self):
+		self._lead(status="Follow Up")
+		with self.assertRaises(shim.ValidationError):
+			sl.set_state("ENR-1", "resume")
+		self.assertEqual(self.writes, [])
+
 	def test_resume_stopped_refused_while_another_runs(self):
 		self.enr.status = "Stopped"
 		self._lead()
-		self.patch(shim, "get_all", lambda *a, **k: ["Follow-Up Nudges"])
+		self.patch(shim, "get_all", lambda *a, **k: [SimpleNamespace(name="E9", sequence="Seller Outreach (Default)", status="Paused")])
 		with self.assertRaises(shim.ValidationError) as cm:
 			sl.set_state("ENR-1", "resume")
-		self.assertIn("Follow-Up Nudges", str(cm.exception))
+		self.assertIn("Seller Outreach", str(cm.exception))
 		self.assertEqual(self.writes, [])
+
+	def test_resume_stopped_past_a_sequence_paused_for_another_status(self):
+		# Follow-Up Nudges paused when the lead went back to Called No Answer
+		self.enr.status = "Stopped"
+		self._lead()
+		self.patch(shim, "get_all", lambda *a, **k: [SimpleNamespace(name="E9", sequence="Follow-Up Nudges", status="Paused")])
+		sl.set_state("ENR-1", "resume")
+		self.assertEqual(self.writes[0][1]["status"], "Active")
 
 	def test_resume_stopped_refused_outside_statuses(self):
 		self.enr.status = "Stopped"

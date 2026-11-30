@@ -5,7 +5,8 @@
        was never enrolled and there is nothing to offer. A Follow Up lead that
        went quiet can be moved into Follow-Up Nudges from here (Exe, 2026-11-26),
        now or from a later date, and a Stopped sequence can be resumed where it
-       left off (Dennis, 2026-11-30). -->
+       left off (Dennis, 2026-11-30). Only sequences that run in the lead's
+       current status get buttons (Exe, 2026-11-30); the rest are listed small. -->
   <div v-if="rows.length || offer" class="border-t px-5 py-4">
     <div class="flex items-center gap-2 text-base font-medium text-ink-gray-8">
       <FeatherIcon name="repeat" class="size-4 text-ink-gray-7" />
@@ -92,7 +93,7 @@
         v-for="r in past"
         :key="r.name"
         class="flex items-center justify-between gap-2 text-xs text-ink-gray-5"
-        :title="r.last_log"
+        :title="r.fits === false ? __('Runs for leads in {0}', [r.runs_in.join(', ')]) : r.last_log"
       >
         <span class="truncate">{{ r.sequence }} · {{ progressLabel(r) }}</span>
         <span class="flex shrink-0 items-center gap-1.5">
@@ -128,8 +129,10 @@ const laterOpen = ref(false)
 const startOn = ref('')
 const tomorrow = dayjs().add(1, 'day').format('YYYY-MM-DD')
 
-const live = computed(() => rows.value.filter((r) => ['Active', 'Paused'].includes(r.status)))
-const past = computed(() => rows.value.filter((r) => !['Active', 'Paused'].includes(r.status)))
+// a sequence that doesn't run in the lead's current status is history here
+const isLive = (r) => ['Active', 'Paused'].includes(r.status) && r.fits !== false
+const live = computed(() => rows.value.filter(isLive))
+const past = computed(() => rows.value.filter((r) => !isLive(r)))
 
 async function load() {
   try {
