@@ -53,13 +53,16 @@
       <p class="text-xs leading-relaxed text-ink-gray-5">
         {{ __('Went quiet? Long-term texts that pick the conversation back up, until they reply.') }}
       </p>
+      <p v-if="offer.lead_status === 'Future Follow Up' && !offer.open_tasks" class="mt-1 text-xs leading-relaxed text-ink-gray-5">
+        {{ __('Future Follow Up: pick the date for the first text.') }}
+      </p>
       <p v-if="offer.open_tasks" class="mt-1 text-xs leading-relaxed text-ink-gray-5">
         {{ __('This lead has {0} open task(s). Start later to keep them and begin the texts after.', [offer.open_tasks]) }}
       </p>
       <div class="mt-2 flex flex-wrap items-center gap-1.5">
         <Button
           size="sm"
-          :variant="offer.open_tasks ? 'subtle' : 'solid'"
+          :variant="laterFirst ? 'subtle' : 'solid'"
           :label="__('Move to {0}', [offer.sequence])"
           :loading="busy === 'nudges'"
           :disabled="!!busy"
@@ -68,7 +71,7 @@
         <Button
           v-if="!laterOpen"
           size="sm"
-          :variant="offer.open_tasks ? 'solid' : 'subtle'"
+          :variant="laterFirst ? 'solid' : 'subtle'"
           :label="__('Start later…')"
           :disabled="!!busy"
           @click="laterOpen = true"
@@ -126,6 +129,8 @@ const rows = ref([])
 const offer = ref(null)
 const busy = ref('')
 const laterOpen = ref(false)
+// a Future Follow Up lead or one with open tasks: the texts should wait
+const laterFirst = computed(() => !!offer.value && (offer.value.open_tasks > 0 || offer.value.lead_status === 'Future Follow Up'))
 const startOn = ref('')
 const tomorrow = dayjs().add(1, 'day').format('YYYY-MM-DD')
 
