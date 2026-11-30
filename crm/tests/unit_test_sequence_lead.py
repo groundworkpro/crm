@@ -1,5 +1,7 @@
 """Lead page Sequences card: progress, pause reason, actions, and set_state."""
 
+import sys
+import types
 import unittest
 from types import SimpleNamespace
 
@@ -97,6 +99,14 @@ class SetStateTests(unittest.TestCase):
 			sl.set_state("ENR-1", "bogus")
 
 
+try:
+	import bs4  # noqa: F401
+
+	_HAS_BS4 = True
+except ImportError:
+	_HAS_BS4 = False
+
+
 class NudgeTests(unittest.TestCase):
 	"""Follow-Up Nudges: a rep moves a quiet Follow Up lead in by hand."""
 
@@ -141,10 +151,14 @@ class NudgeTests(unittest.TestCase):
 		self.patch(shim, "get_doc", lambda d: Doc(d))
 		self.patch(sb, "cancel_engine_tasks", lambda lead: self.canceled.append(lead) or [])
 		self.patch(sl, "for_lead", lambda lead: ["refreshed", lead])
+		# a stand-in module: the real today_board needs bs4, which the deploy
+		# host's test runner doesn't have
 		self.skipped = []
-		from crm.api import today_board as tb
-
-		self.patch(tb, "skip_for_sequence", lambda lead: self.skipped.append(lead) or [])
+		fake = types.ModuleType("crm.api.today_board")
+		fake.skip_for_sequence = lambda lead: self.skipped.append(lead) or []
+		real = sys.modules.get("crm.api.today_board")
+		sys.modules["crm.api.today_board"] = fake
+		self.addCleanup(lambda: sys.modules.__setitem__("crm.api.today_board", real) if real else sys.modules.pop("crm.api.today_board", None))
 
 	def test_offer(self):
 		self._setup()
@@ -165,6 +179,7 @@ class NudgeTests(unittest.TestCase):
 		self.assertEqual(self.canceled, ["LEAD-1"])
 		self.assertEqual(self.skipped, ["LEAD-1"])
 
+	@unittest.skipUnless(_HAS_BS4, "today_board needs bs4")
 	def test_today_card_skipped_with_reason(self):
 		from crm.api import today_board as tb
 
