@@ -87,6 +87,37 @@ SKIP_OUTCOMES = (
 	"Other",
 )
 
+#: The skip reason written when a rep moves the lead into Follow-Up Nudges
+#: from its Sequences card (Exe, 2026-11-26). Not in the picker: it is only
+#: true when the move actually happened, so only `skip_for_sequence` writes it.
+SEQUENCE_SKIP_OUTCOME = "Moved to Follow-Up Nudges"
+
+
+def skip_for_sequence(lead, outcome=SEQUENCE_SKIP_OUTCOME, day=None):
+	"""Skip the lead's open (To Call) cards on today's board with `outcome`.
+
+	From the next morning the board leaves the lead alone by itself (an Active
+	enrollment means no card); this clears the card already on today's board so
+	the rep doesn't have to skip it by hand. Returns the cards skipped."""
+	day = getdate(day or now_datetime())
+	names = frappe.get_all(
+		DOCTYPE, filters={"for_date": day, "lead": lead, "state": "To Call"}, pluck="name"
+	)
+	for name in names:
+		doc = frappe.get_doc(DOCTYPE, name)
+		doc.state = "Skipped"
+		for field, value in _state_stamps("Skipped").items():
+			setattr(doc, field, value)
+		if _supports_outcome():
+			doc.outcome = outcome
+			doc.outcome_note = ""
+		doc.save(ignore_permissions=True)
+		_log_outcome_comment(doc, "Skipped", outcome)
+	if names:
+		_publish(day)
+	return names
+
+
 #: The default personal priority order. Since 2026-09-09 the board generates
 #: only two kinds of card — a task due today (which is how the sequences hand
 #: work to a rep) and a deal in flight with nothing booked. The old call-ladder

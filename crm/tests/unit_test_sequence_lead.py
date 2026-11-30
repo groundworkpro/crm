@@ -141,6 +141,10 @@ class NudgeTests(unittest.TestCase):
 		self.patch(shim, "get_doc", lambda d: Doc(d))
 		self.patch(sb, "cancel_engine_tasks", lambda lead: self.canceled.append(lead) or [])
 		self.patch(sl, "for_lead", lambda lead: ["refreshed", lead])
+		self.skipped = []
+		from crm.api import today_board as tb
+
+		self.patch(tb, "skip_for_sequence", lambda lead: self.skipped.append(lead) or [])
 
 	def test_offer(self):
 		self._setup()
@@ -159,6 +163,26 @@ class NudgeTests(unittest.TestCase):
 		self.assertEqual(stops[0][2][0]["status"], "Stopped")
 		self.assertIn(("CRM Task", "TASK-9", ("status", "Canceled")), self.writes)
 		self.assertEqual(self.canceled, ["LEAD-1"])
+		self.assertEqual(self.skipped, ["LEAD-1"])
+
+	def test_today_card_skipped_with_reason(self):
+		from crm.api import today_board as tb
+
+		saved, published = [], []
+		card = SimpleNamespace(name="C1", state="To Call", lead="LEAD-1", for_date="2026-09-07")
+		card.save = lambda **k: saved.append(dict(vars(card)))
+		self.patch(shim, "get_all", lambda dt, filters=None, **k: ["C1"] if filters.get("state") == "To Call" else [])
+		self.patch(shim, "get_doc", lambda dt, name: card)
+		self.patch(tb, "_supports_outcome", lambda: True)
+		self.patch(tb, "_supports_resolved_stamp", lambda: True)
+		self.patch(tb, "_log_outcome_comment", lambda *a, **k: None)
+		self.patch(tb, "_publish", lambda day: published.append(day))
+		self.assertEqual(tb.skip_for_sequence("LEAD-1"), ["C1"])
+		self.assertEqual(saved[0]["state"], "Skipped")
+		self.assertEqual(saved[0]["outcome"], "Moved to Follow-Up Nudges")
+		self.assertTrue(saved[0]["resolved_at"])
+		self.assertEqual(len(published), 1)
+		self.assertNotIn(tb.SEQUENCE_SKIP_OUTCOME, tb.SKIP_OUTCOMES)
 
 	def test_start_restarts_a_stopped_run(self):
 		self._setup(existing=SimpleNamespace(name="ENR-N", status="Stopped"), tasks=())

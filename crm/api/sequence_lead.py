@@ -166,6 +166,8 @@ def set_state(enrollment, action):
 # - the rep's own open tasks on it are Canceled, because the runner never texts
 #   a lead with an open rep task (deploy repo, Germán 2026-11-24) and the nudges
 #   would otherwise wait forever behind an old "call back" to-do.
+# Today's board card for the lead is Skipped with reason "Moved to Follow-Up
+# Nudges"; from the next morning an Active enrollment keeps it off the board.
 # A seller reply pauses it (sequence-events webhook) and a status change out of
 # Follow Up pauses it (sequence_status), like every other sequence. Booking a
 # new task later only holds the texts until it is closed.
@@ -267,6 +269,12 @@ def start_nudges(lead):
 				"last_log": log,
 			}
 		).insert(ignore_permissions=True)
+	try:
+		from crm.api.today_board import skip_for_sequence
+
+		skip_for_sequence(lead)
+	except Exception:
+		frappe.log_error(frappe.get_traceback(), "start_nudges: today card skip failed")
 	return for_lead(lead)
 
 

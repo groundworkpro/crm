@@ -110,7 +110,7 @@ async function loadOffer() {
 
 async function startNudges() {
   const o = offer.value
-  let msg = __('Start {0} for this lead? They get an automatic text every week for a month, then monthly, until they reply.', [o.sequence])
+  let msg = __('Start {0} for this lead? They get an automatic text every week for a month, then monthly, until they reply. It comes off the Today board.', [o.sequence])
   if (o.open_tasks) {
     msg += ' ' + __('The {0} open task(s) on this lead will be canceled.', [o.open_tasks])
   }
