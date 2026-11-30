@@ -43,7 +43,9 @@ class PureTests(unittest.TestCase):
 		self.assertEqual(sl.actions_for("Paused", "Long-Term Follow-Up", False), ["move_next", "resume", "stop"])
 		self.assertEqual(sl.actions_for("Paused", "Long-Term Follow-Up", True), ["resume", "stop"])
 		self.assertEqual(sl.actions_for("Active", None, False), ["pause", "stop"])
-		self.assertEqual(sl.actions_for("Stopped", "Long-Term Follow-Up", False), [])
+		# a Stopped one can be resumed unless another sequence is live on the lead
+		self.assertEqual(sl.actions_for("Stopped", "Long-Term Follow-Up", False), ["resume"])
+		self.assertEqual(sl.actions_for("Stopped", None, False, other_live=True), [])
 		self.assertEqual(sl.actions_for("Completed", None, False), [])
 
 	def test_should_cancel_tasks(self):
@@ -92,11 +94,50 @@ class SetStateTests(unittest.TestCase):
 		self.assertEqual(self.canceled, [])
 
 	def test_wrong_state_refused(self):
-		self.enr.status = "Stopped"
+		self.enr.status = "Completed"
 		with self.assertRaises(shim.ValidationError):
 			sl.set_state("ENR-1", "resume")
+		self.enr.status = "Stopped"
+		with self.assertRaises(shim.ValidationError):
+			sl.set_state("ENR-1", "pause")
 		with self.assertRaises(shim.ValidationError):
 			sl.set_state("ENR-1", "bogus")
+
+	def _lead(self, status="Called No Answer", converted=0, statuses="New\nCalled No Answer"):
+		def get_value(dt, name, fields=None, as_dict=False):
+			if dt == "CRM Lead":
+				return SimpleNamespace(status=status, converted=converted)
+			return statuses
+
+		self.patch(shim.db, "get_value", get_value)
+
+	def test_resume_stopped(self):
+		self.enr.status = "Stopped"
+		self._lead()
+		sl.set_state("ENR-1", "resume")
+		self.assertEqual(self.writes[0][1]["status"], "Active")
+		self.assertIn("resumed: by", self.writes[0][1]["last_log"])
+		self.assertEqual(self.canceled, [])
+
+	def test_resume_stopped_refused_while_another_runs(self):
+		self.enr.status = "Stopped"
+		self._lead()
+		self.patch(shim, "get_all", lambda *a, **k: ["Follow-Up Nudges"])
+		with self.assertRaises(shim.ValidationError) as cm:
+			sl.set_state("ENR-1", "resume")
+		self.assertIn("Follow-Up Nudges", str(cm.exception))
+		self.assertEqual(self.writes, [])
+
+	def test_resume_stopped_refused_outside_statuses(self):
+		self.enr.status = "Stopped"
+		self._lead(status="Follow Up")
+		with self.assertRaises(shim.ValidationError) as cm:
+			sl.set_state("ENR-1", "resume")
+		self.assertIn("Called No Answer", str(cm.exception))
+		self._lead(converted=1)
+		with self.assertRaises(shim.ValidationError):
+			sl.set_state("ENR-1", "resume")
+		self.assertEqual(self.writes, [])
 
 
 try:
@@ -136,9 +177,9 @@ class NudgeTests(unittest.TestCase):
 				return SimpleNamespace(status="Follow Up", converted=0) if as_dict else "Follow Up"
 			return existing
 
-		def get_all(dt, filters=None, **k):
+		def get_all(dt, filters=None, pluck=None, **k):
 			if dt == "CRM Task":
-				return list(tasks)
+				return ["2026-09-20 09:00:00"] * len(tasks) if pluck == "due_date" else list(tasks)
 			return [SimpleNamespace(name="ENR-LT", sequence="Long-Term Follow-Up")]
 
 		class Doc(dict):
@@ -162,7 +203,9 @@ class NudgeTests(unittest.TestCase):
 
 	def test_offer(self):
 		self._setup()
-		self.assertEqual(sl.nudge_offer("LEAD-1"), {"sequence": "Follow-Up Nudges", "open_tasks": 1})
+		offer = sl.nudge_offer("LEAD-1")
+		self.assertEqual((offer["sequence"], offer["open_tasks"]), ("Follow-Up Nudges", 1))
+		self.assertEqual(offer["suggested_start"], "2026-10-07")
 		self._setup(existing=SimpleNamespace(name="ENR-N", status="Paused"))
 		self.assertIsNone(sl.nudge_offer("LEAD-1"))
 
@@ -194,10 +237,33 @@ class NudgeTests(unittest.TestCase):
 		self.patch(tb, "_publish", lambda day: published.append(day))
 		self.assertEqual(tb.skip_for_sequence("LEAD-1"), ["C1"])
 		self.assertEqual(saved[0]["state"], "Skipped")
-		self.assertEqual(saved[0]["outcome"], "Moved to Follow-Up Nudges")
+		# outcome is a Select: it must be one of its options (2026-11-30: the
+		# bare "Moved to Follow-Up Nudges" failed every save)
+		self.assertEqual(saved[0]["outcome"], "Other")
+		self.assertEqual(saved[0]["outcome_note"], "Moved to Follow-Up Nudges")
 		self.assertTrue(saved[0]["resolved_at"])
 		self.assertEqual(len(published), 1)
-		self.assertNotIn(tb.SEQUENCE_SKIP_OUTCOME, tb.SKIP_OUTCOMES)
+		self.assertIn(tb.SEQUENCE_SKIP_OUTCOME, tb.SKIP_OUTCOMES)
+
+	def test_start_later_keeps_rep_tasks(self):
+		self._setup()
+		sl.start_nudges("LEAD-1", start_on="2026-10-07")
+		ins = self.inserted[0]
+		self.assertEqual(str(ins["next_run"]), "2026-10-07 10:00:00")
+		self.assertIn("first text 2026-10-07", ins["last_log"])
+		self.assertNotIn(("CRM Task", "TASK-9", ("status", "Canceled")), self.writes)
+		self.assertEqual(self.skipped, [])
+		# other sequences still stop
+		self.assertEqual([w[1] for w in self.writes if w[0] == "CRM Sequence Enrollment"], ["ENR-LT"])
+
+	def test_start_date_rules(self):
+		self.assertIsNone(sl.parse_start("", "2026-09-07"))
+		self.assertIsNone(sl.parse_start("2026-09-07", "2026-09-07"))
+		self.assertEqual(str(sl.parse_start("2026-09-08", "2026-09-07")), "2026-09-08")
+		with self.assertRaises(shim.ValidationError):
+			sl.parse_start("2028-01-01", "2026-09-07")
+		self.assertEqual(sl.suggest_start("2026-09-07"), "2026-10-07")
+		self.assertEqual(sl.suggest_start("2026-09-07", ["2026-11-01 09:00:00", None]), "2026-11-02")
 
 	def test_start_restarts_a_stopped_run(self):
 		self._setup(existing=SimpleNamespace(name="ENR-N", status="Stopped"), tasks=())

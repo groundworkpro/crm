@@ -3,7 +3,9 @@
        The only other place is the sequence's Enrollments table, which a rep
        can't find one lead in (Manuel Lago, 2026-11-03). Hidden when the lead
        was never enrolled and there is nothing to offer. A Follow Up lead that
-       went quiet can be moved into Follow-Up Nudges from here (Exe, 2026-11-26). -->
+       went quiet can be moved into Follow-Up Nudges from here (Exe, 2026-11-26),
+       now or from a later date, and a Stopped sequence can be resumed where it
+       left off (Dennis, 2026-11-30). -->
   <div v-if="rows.length || offer" class="border-t px-5 py-4">
     <div class="flex items-center gap-2 text-base font-medium text-ink-gray-8">
       <FeatherIcon name="repeat" class="size-4 text-ink-gray-7" />
@@ -50,15 +52,39 @@
       <p class="text-xs leading-relaxed text-ink-gray-5">
         {{ __('Went quiet? Long-term texts that pick the conversation back up, until they reply.') }}
       </p>
-      <Button
-        class="mt-2"
-        size="sm"
-        variant="subtle"
-        :label="__('Move to {0}', [offer.sequence])"
-        :loading="busy === 'nudges'"
-        :disabled="!!busy"
-        @click="startNudges"
-      />
+      <p v-if="offer.open_tasks" class="mt-1 text-xs leading-relaxed text-ink-gray-5">
+        {{ __('This lead has {0} open task(s). Start later to keep them and begin the texts after.', [offer.open_tasks]) }}
+      </p>
+      <div class="mt-2 flex flex-wrap items-center gap-1.5">
+        <Button
+          size="sm"
+          :variant="offer.open_tasks ? 'subtle' : 'solid'"
+          :label="__('Move to {0}', [offer.sequence])"
+          :loading="busy === 'nudges'"
+          :disabled="!!busy"
+          @click="startNudges()"
+        />
+        <Button
+          v-if="!laterOpen"
+          size="sm"
+          :variant="offer.open_tasks ? 'solid' : 'subtle'"
+          :label="__('Start later…')"
+          :disabled="!!busy"
+          @click="laterOpen = true"
+        />
+      </div>
+      <div v-if="laterOpen" class="mt-2 flex flex-wrap items-center gap-1.5">
+        <span class="text-xs text-ink-gray-5">{{ __('First text on') }}</span>
+        <FormControl v-model="startOn" type="date" size="sm" class="w-36" :min="tomorrow" />
+        <Button
+          size="sm"
+          variant="solid"
+          :label="__('Start on {0}', [dayLabel(startOn)])"
+          :loading="busy === 'nudges-later'"
+          :disabled="!!busy || !startOn || startOn < tomorrow"
+          @click="startNudges(startOn)"
+        />
+      </div>
     </div>
 
     <div v-if="past.length" class="mt-3 flex flex-col gap-1">
@@ -69,14 +95,25 @@
         :title="r.last_log"
       >
         <span class="truncate">{{ r.sequence }} · {{ progressLabel(r) }}</span>
-        <span class="shrink-0">{{ __(r.status) }}</span>
+        <span class="flex shrink-0 items-center gap-1.5">
+          {{ __(r.status) }}
+          <Button
+            v-if="r.actions.includes('resume')"
+            size="sm"
+            variant="subtle"
+            :label="__('Resume')"
+            :loading="busy === r.name + 'resume'"
+            :disabled="!!busy"
+            @click="act(r, 'resume')"
+          />
+        </span>
       </div>
     </div>
   </div>
 </template>
 
 <script setup>
-import { Badge, Button, FeatherIcon, call, toast } from 'frappe-ui'
+import { Badge, Button, FeatherIcon, FormControl, call, dayjs, toast } from 'frappe-ui'
 import { computed, ref, watch } from 'vue'
 import { formatDate } from '@/utils'
 
@@ -87,6 +124,9 @@ const props = defineProps({
 const rows = ref([])
 const offer = ref(null)
 const busy = ref('')
+const laterOpen = ref(false)
+const startOn = ref('')
+const tomorrow = dayjs().add(1, 'day').format('YYYY-MM-DD')
 
 const live = computed(() => rows.value.filter((r) => ['Active', 'Paused'].includes(r.status)))
 const past = computed(() => rows.value.filter((r) => !['Active', 'Paused'].includes(r.status)))
@@ -106,20 +146,33 @@ async function loadOffer() {
   } catch (e) {
     offer.value = null
   }
+  laterOpen.value = false
+  startOn.value = offer.value?.suggested_start || ''
 }
 
-async function startNudges() {
+function dayLabel(d) {
+  return d ? dayjs(d).format('MMM D') : ''
+}
+
+async function startNudges(later) {
   const o = offer.value
-  let msg = __('Start {0} for this lead? They get an automatic text every week for a month, then monthly, until they reply. It comes off the Today board.', [o.sequence])
-  if (o.open_tasks) {
-    msg += ' ' + __('The {0} open task(s) on this lead will be canceled.', [o.open_tasks])
+  let msg
+  if (later) {
+    msg = __('Start {0} for this lead with the first text on {1}? Then weekly for a month, then monthly, until they reply. Open tasks stay as they are.', [o.sequence, dayLabel(later)])
+  } else {
+    msg = __('Start {0} for this lead? They get an automatic text every week for a month, then monthly, until they reply. It comes off the Today board.', [o.sequence])
+    if (o.open_tasks) {
+      msg += ' ' + __('The {0} open task(s) on this lead will be canceled.', [o.open_tasks])
+    }
   }
   if (!window.confirm(msg)) return
-  busy.value = 'nudges'
+  busy.value = later ? 'nudges-later' : 'nudges'
   try {
-    rows.value = await call('crm.api.sequence_lead.start_nudges', { lead: props.lead })
+    const args = { lead: props.lead }
+    if (later) args.start_on = later
+    rows.value = await call('crm.api.sequence_lead.start_nudges', args)
     await loadOffer()
-    toast.success(__('Moved to {0}', [o.sequence]))
+    toast.success(later ? __('{0} starts {1}', [o.sequence, dayLabel(later)]) : __('Moved to {0}', [o.sequence]))
   } catch (e) {
     toast.error(e.messages?.[0] || __('Could not start the sequence'))
   } finally {
@@ -151,12 +204,14 @@ function actionLabel(a, r) {
 }
 
 async function act(r, a) {
-  if (a === 'stop' && !window.confirm(__('Stop {0} for this lead? It can\'t be restarted.', [r.sequence]))) return
+  if (a === 'stop' && !window.confirm(__('Stop {0} for this lead? You can resume it later from this card.', [r.sequence]))) return
   busy.value = r.name + a
   try {
     rows.value = await call('crm.api.sequence_lead.set_state', { enrollment: r.name, action: a })
     await loadOffer()
-    toast.success(a === 'move_next' ? __('Moved to {0}', [r.then_enroll]) : __('Sequence updated'))
+    toast.success(
+      a === 'move_next' ? __('Moved to {0}', [r.then_enroll]) : a === 'resume' ? __('{0} resumed', [r.sequence]) : __('Sequence updated'),
+    )
   } catch (e) {
     toast.error(e.messages?.[0] || __('Could not update the sequence'))
   } finally {

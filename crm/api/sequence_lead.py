@@ -14,8 +14,10 @@ sequence's `then_enroll` target under the same gates
 if nothing else is still running.
 """
 
+from datetime import datetime, time, timedelta
+
 import frappe
-from frappe.utils import now_datetime
+from frappe.utils import getdate, now_datetime
 
 from crm.api import sequence_booking as sb
 
@@ -58,12 +60,19 @@ def reason(log) -> str:
 	return ""
 
 
-def actions_for(status, nxt, already_in_next) -> list:
-	"""Pure: what the card offers for an enrollment."""
+def actions_for(status, nxt, already_in_next, other_live=False) -> list:
+	"""Pure: what the card offers for an enrollment.
+
+	A Stopped one can be resumed where it left off (Dennis, 2026-11-30: stopped
+	Long-Term Follow-Up by accident and the buttons were gone), but only while no
+	other sequence is running or paused on the lead — two at once would double
+	the texts. Completed ones are done."""
 	if status == "Active":
 		out = ["pause", "stop"]
 	elif status == "Paused":
 		out = ["resume", "stop"]
+	elif status == "Stopped" and not other_live:
+		return ["resume"]
 	else:
 		return []
 	if nxt and not already_in_next:
@@ -73,6 +82,20 @@ def actions_for(status, nxt, already_in_next) -> list:
 
 def _check(lead):
 	frappe.has_permission("CRM Lead", "write", lead, throw=True)
+
+
+def _check_can_run(lead, sequence):
+	"""Refuse to restart a sequence the runner would only pause or stop again."""
+	row = frappe.db.get_value("CRM Lead", lead, ["status", "converted"], as_dict=True)
+	allowed = sb.parse_statuses(frappe.db.get_value("CRM Sequence", sequence, "lead_statuses"))
+	if row and row.converted:
+		frappe.throw("This lead was converted; {0} can't run on it.".format(sequence))
+	if row and allowed and (row.status or "") not in allowed:
+		frappe.throw(
+			"{0} only runs for leads in {1}; this lead is {2}.".format(
+				sequence, " / ".join(allowed), row.status or "no status"
+			)
+		)
 
 
 @frappe.whitelist()
@@ -86,6 +109,7 @@ def for_lead(lead):
 		order_by="creation desc",
 	)
 	enrolled = {r.sequence for r in rows}
+	live = [r.name for r in rows if r.status in LIVE]
 	out = []
 	for r in rows:
 		try:
@@ -106,7 +130,7 @@ def for_lead(lead):
 				"reason": reason(r.last_log),
 				"last_log": r.last_log,
 				"then_enroll": nxt,
-				"actions": actions_for(r.status, nxt, nxt in enrolled),
+				"actions": actions_for(r.status, nxt, nxt in enrolled, bool([n for n in live if n != r.name])),
 			}
 		)
 	return out
@@ -121,12 +145,22 @@ def set_state(enrollment, action):
 	_check(enr.lead)
 	user = frappe.session.user
 	now = now_datetime()
-	if action not in actions_for(enr.status, sb.next_sequence(enr.sequence), False):
+	others_live = frappe.get_all(
+		"CRM Sequence Enrollment",
+		filters={"lead": enr.lead, "status": ["in", list(LIVE)], "name": ["!=", enr.name]},
+		pluck="sequence",
+	)
+	if enr.status == "Stopped" and action == "resume" and others_live:
+		frappe.throw("{0} is still running on this lead. Stop it first.".format(others_live[0]))
+	if action not in actions_for(enr.status, sb.next_sequence(enr.sequence), False, bool(others_live)):
 		frappe.throw("This sequence is {0}; it can't be changed that way.".format(enr.status))
 
 	if action == "resume":
+		if enr.status == "Stopped":
+			_check_can_run(enr.lead, enr.sequence)
 		vals = {"status": "Active", "last_log": "{0} resumed: by {1}".format(now, user)}
-		# a step overdue for weeks would fire at once; that is the step the rep is resuming
+		# a step overdue for weeks would fire at once; that is the step the rep is
+		# resuming. A Stopped one picks up at the step after the last one it ran.
 	elif action == "pause":
 		vals = {"status": "Paused", "last_log": "{0} paused: by {1}".format(now, user)}
 	elif action == "stop":
@@ -166,8 +200,9 @@ def set_state(enrollment, action):
 # - the rep's own open tasks on it are Canceled, because the runner never texts
 #   a lead with an open rep task (deploy repo, Germán 2026-11-24) and the nudges
 #   would otherwise wait forever behind an old "call back" to-do.
-# Today's board card for the lead is Skipped with reason "Moved to Follow-Up
-# Nudges"; from the next morning an Active enrollment keeps it off the board.
+# Today's board card for the lead is Skipped (outcome Other, note "Moved to
+# Follow-Up Nudges"); from the next morning an Active enrollment keeps it off
+# the board. "Start later" (below) is the exception for leads with dated tasks.
 # A seller reply pauses it (sequence-events webhook) and a status change out of
 # Follow Up pauses it (sequence_status), like every other sequence. Booking a
 # new task later only holds the texts until it is closed.
@@ -215,6 +250,52 @@ def _open_rep_tasks(lead) -> list:
 	)
 
 
+# Scheduled start (Exe/Dennis, 2026-11-30): a lead with a dated follow-up task
+# isn't ready for texts now but shouldn't be forgotten after it either. "Start on <date>" enrolls it today with the first nudge on that date
+# (the runner fires step 1 at next_run when next_run is set) and leaves the
+# rep's tasks alone. A text that comes due while a rep task is still open is
+# skipped by the runner, so the suggested date is after the last open task.
+DEFAULT_DELAY_DAYS = 30
+MAX_DELAY_DAYS = 366
+START_HOUR = 10  # the drainer still moves it into the seller's texting hours
+
+
+def suggest_start(today, task_dues=()) -> str:
+	"""Pure: a month out, or the day after the last open task if that is later."""
+	today = getdate(today)
+	best = today + timedelta(days=DEFAULT_DELAY_DAYS)
+	for due in task_dues or []:
+		if due:
+			best = max(best, getdate(due) + timedelta(days=1))
+	return str(min(best, today + timedelta(days=MAX_DELAY_DAYS)))
+
+
+def parse_start(start_on, today):
+	"""Pure: None for "now", else the start date; throws on a past/far date."""
+	if not start_on:
+		return None
+	day = getdate(start_on)
+	today = getdate(today)
+	if day <= today:
+		return None
+	if day > today + timedelta(days=MAX_DELAY_DAYS):
+		frappe.throw("Pick a start date within a year.")
+	return day
+
+
+def _open_task_dues(lead) -> list:
+	return frappe.get_all(
+		"CRM Task",
+		filters={
+			"reference_doctype": "CRM Lead",
+			"reference_docname": lead,
+			"owner": ["!=", "Administrator"],
+			"status": ["not in", list(sb.CLOSED)],
+		},
+		pluck="due_date",
+	)
+
+
 @frappe.whitelist()
 def nudge_offer(lead):
 	"""The card's "Move to Follow-Up Nudges" offer, or None when it doesn't apply."""
@@ -222,12 +303,19 @@ def nudge_offer(lead):
 	ok, _existing = _nudge_state(lead)
 	if not ok:
 		return None
-	return {"sequence": NUDGE_SEQUENCE, "open_tasks": len(_open_rep_tasks(lead))}
+	dues = _open_task_dues(lead)
+	return {
+		"sequence": NUDGE_SEQUENCE,
+		"open_tasks": len(dues),
+		"suggested_start": suggest_start(now_datetime(), dues),
+		"lead_status": frappe.db.get_value("CRM Lead", lead, "status"),
+	}
 
 
 @frappe.whitelist(methods=["POST"])
-def start_nudges(lead):
-	"""Move a Follow Up lead into Follow-Up Nudges (see the note above)."""
+def start_nudges(lead, start_on=None):
+	"""Move a Follow Up lead into Follow-Up Nudges (see the note above), now or,
+	with `start_on`, with the first text on that date."""
 	_check(lead)
 	ok, existing = _nudge_state(lead)
 	if not ok:
@@ -235,6 +323,7 @@ def start_nudges(lead):
 		frappe.throw("{0} can't start for this lead (status {1}).".format(NUDGE_SEQUENCE, status))
 	user = frappe.session.user
 	now = now_datetime()
+	start_day = parse_start(start_on, now)
 	for r in frappe.get_all(
 		"CRM Sequence Enrollment",
 		filters={"lead": lead, "status": ["in", list(LIVE)], "sequence": ["!=", NUDGE_SEQUENCE]},
@@ -246,18 +335,24 @@ def start_nudges(lead):
 			{"status": "Stopped", "last_log": "{0} stopped: moved to {1} by {2}".format(now, NUDGE_SEQUENCE, user)},
 		)
 	sb.cancel_engine_tasks(lead)
-	tasks = _open_rep_tasks(lead)
-	for name in tasks:
-		frappe.db.set_value("CRM Task", name, "status", "Canceled")
 	log = "{0} enrolled: moved by {1}".format(now, user)
-	if tasks:
-		log += "; canceled rep tasks " + ",".join(tasks)
+	next_run = None
+	if start_day:
+		# the rep's own tasks stay: they are the dated contacts before the nudges
+		next_run = datetime.combine(start_day, time(START_HOUR))
+		log += "; first text {0}".format(start_day)
+	else:
+		tasks = _open_rep_tasks(lead)
+		for name in tasks:
+			frappe.db.set_value("CRM Task", name, "status", "Canceled")
+		if tasks:
+			log += "; canceled rep tasks " + ",".join(tasks)
 	if existing:
 		# one enrollment per lead and sequence: a Stopped/Completed run starts over
 		frappe.db.set_value(
 			"CRM Sequence Enrollment",
 			existing.name,
-			{"status": "Active", "current_step": 0, "next_run": None, "last_log": log},
+			{"status": "Active", "current_step": 0, "next_run": next_run, "last_log": log},
 		)
 	else:
 		frappe.get_doc(
@@ -266,15 +361,21 @@ def start_nudges(lead):
 				"lead": lead,
 				"sequence": NUDGE_SEQUENCE,
 				"status": "Active",
+				"next_run": next_run,
 				"last_log": log,
 			}
 		).insert(ignore_permissions=True)
-	try:
-		from crm.api.today_board import skip_for_sequence
+	if not start_day:
+		try:
+			from crm.api.today_board import skip_for_sequence
 
-		skip_for_sequence(lead)
-	except Exception:
-		frappe.log_error(frappe.get_traceback(), "start_nudges: today card skip failed")
+			skip_for_sequence(lead)
+		except Exception:
+			# best effort; don't leave the failed save's red message on a move
+			# that did happen
+			frappe.log_error(frappe.get_traceback(), "start_nudges: today card skip failed")
+			if getattr(frappe.local, "message_log", None):
+				frappe.local.message_log = []
 	return for_lead(lead)
 
 

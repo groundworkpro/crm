@@ -87,13 +87,17 @@ SKIP_OUTCOMES = (
 	"Other",
 )
 
-#: The skip reason written when a rep moves the lead into Follow-Up Nudges
+#: The skip note written when a rep moves the lead into Follow-Up Nudges
 #: from its Sequences card (Exe, 2026-11-26). Not in the picker: it is only
 #: true when the move actually happened, so only `skip_for_sequence` writes it.
-SEQUENCE_SKIP_OUTCOME = "Moved to Follow-Up Nudges"
+#: It goes in `outcome_note` under outcome "Other": `outcome` is a Select whose
+#: options are the ops script's list, and "Moved to Follow-Up Nudges" there
+#: failed every save (Dennis, 2026-11-30: three moves, no card skipped).
+SEQUENCE_SKIP_OUTCOME = "Other"
+SEQUENCE_SKIP_NOTE = "Moved to Follow-Up Nudges"
 
 
-def skip_for_sequence(lead, outcome=SEQUENCE_SKIP_OUTCOME, day=None):
+def skip_for_sequence(lead, outcome=SEQUENCE_SKIP_OUTCOME, day=None, note=SEQUENCE_SKIP_NOTE):
 	"""Skip the lead's open (To Call) cards on today's board with `outcome`.
 
 	From the next morning the board leaves the lead alone by itself (an Active
@@ -110,9 +114,9 @@ def skip_for_sequence(lead, outcome=SEQUENCE_SKIP_OUTCOME, day=None):
 			setattr(doc, field, value)
 		if _supports_outcome():
 			doc.outcome = outcome
-			doc.outcome_note = ""
+			doc.outcome_note = note or ""
 		doc.save(ignore_permissions=True)
-		_log_outcome_comment(doc, "Skipped", outcome)
+		_log_outcome_comment(doc, "Skipped", outcome, note or "")
 	if names:
 		_publish(day)
 	return names
