@@ -5,11 +5,18 @@
   <!-- Draggable (the bubble or the chat header) and minimizable to a small dot;
        where it sits and whether it is minimized are kept per browser. The chat
        opens on whichever side of the bubble has room. -->
+  <!-- Usable over an open lead modal without closing it: the modal's "outside" listeners
+       (pointerdown, focusin, Escape) never hear the bubble, and it takes pointer events
+       back from the body the modal disables. -->
   <div
     v-if="enabled"
+    ref="root"
     class="fixed z-40 flex gap-3"
     :class="[place.below ? 'flex-col-reverse' : 'flex-col', place.left ? 'items-start' : 'items-end']"
-    :style="anchor"
+    :style="[anchor, { pointerEvents: 'auto' }]"
+    @pointerdown.stop
+    @focusin.stop
+    @keydown.esc.stop
   >
     <div
       v-if="open"
@@ -269,6 +276,7 @@ import SaveArvButton from '@/components/SaveArvButton.vue'
 import PricerCompsLink from '@/components/PricerCompsLink.vue'
 import LowConfidenceWhy from '@/components/LowConfidenceWhy.vue'
 import ArvFeedbackModal from '@/components/Modals/ArvFeedbackModal.vue'
+import { modalLeads, recentLeads, noteOpened } from '@/composables/openLeads'
 
 const route = useRoute()
 const enabled = ref(false)
@@ -380,8 +388,14 @@ function onResize() {
 }
 window.addEventListener('resize', onResize)
 watch(bubble, (el) => el && clampPos())
+// A modal's focus trap pulls focus back when it leaves the modal; when it is leaving for
+// the bubble, the trap's document listener must not see it (capture on window runs first).
+const root = ref(null)
+const keepFocusHere = (e) => root.value?.contains(e.relatedTarget) && e.stopImmediatePropagation()
+window.addEventListener('focusout', keepFocusHere, true)
 onBeforeUnmount(() => {
   window.removeEventListener('resize', onResize)
+  window.removeEventListener('focusout', keepFocusHere, true)
   endDrag()
 })
 
@@ -489,13 +503,16 @@ function findLeads(q) {
   }, 250)
 }
 
-// Follow the lead or property page the rep is on; leave a picked house alone elsewhere.
+// Follow the house on screen: a lead modal if one is open, else the lead or property page;
+// leave a picked house alone elsewhere.
 const routeHouse = () => route.params.leadId || route.params.propertyId
-watch(routeHouse, (id) => id && open.value && pickLead(id))
+const onScreen = () => modalLeads.value.at(-1) || routeHouse()
+watch(routeHouse, (id) => id && noteOpened(id), { immediate: true })
+watch(onScreen, (id) => id && open.value && pickLead(id))
 
 function toggle() {
   open.value = !open.value
-  if (open.value && routeHouse()) pickLead(routeHouse())
+  if (open.value && onScreen()) pickLead(onScreen())
   call('crm.api.ai_pricer.status').then((r) => (online.value = !!r?.online)).catch(() => {})
 }
 
@@ -540,6 +557,9 @@ async function run(kind, question = '', facts = null) {
       question,
       history: JSON.stringify(hist),
       chat: chatId,
+      // What else the rep has open, so "this lead" / "the one before" make sense to the model.
+      open_lead: onScreen() || '',
+      recent: JSON.stringify(recentLeads.value),
       ...(facts ? { facts: JSON.stringify(facts) } : {}),
     })
     await poll(job, forLead, kind, idx, question)

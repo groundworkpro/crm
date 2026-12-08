@@ -55,6 +55,27 @@ class AiPricerTest(_Base):
 		self.assertTrue(ai_pricer._allowed("exe.ortiz@groundworkpro.com"))
 		self.assertFalse(ai_pricer._allowed("german@groundworkpro.com"))
 
+	def test_ask_is_told_the_open_lead_and_recent_ones(self):
+		self.r.kv[ai_pricer.SEEN] = "1"
+		shim.db.values[("CRM Lead", "CRM-LEAD-1")] = 1
+		shim.db.values[("CRM Lead", "CRM-LEAD-2")] = 1
+		ago = (ai_pricer.time.time() - 600) * 1000
+		recent = [{"name": "CRM-LEAD-1", "at": 1}, {"name": "CRM-LEAD-2", "at": ago}, {"name": "CRM-LEAD-GONE", "at": ago}, "junk"]
+		try:
+			ai_pricer.ask("CRM-LEAD-2", "ask", "and this one?", open_lead="CRM-LEAD-1", recent=json.dumps(recent))
+			ai_pricer.ask("CRM-LEAD-2", "price", open_lead="CRM-LEAD-1", recent=json.dumps(recent))
+		finally:
+			shim.db.values.pop(("CRM Lead", "CRM-LEAD-1"), None)
+			shim.db.values.pop(("CRM Lead", "CRM-LEAD-2"), None)
+		ask, price = (json.loads(j) for j in self.r.lists[ai_pricer.QUEUE])
+		lines = ask["context"].split("WHAT THE REP HAS OPEN")[1].splitlines()[1:]
+		self.assertEqual(len(lines), 2)  # the open lead once, the unknown lead and junk dropped
+		self.assertIn("CRM-LEAD-1 · Donna", lines[0])
+		self.assertIn("open on screen now", lines[0])
+		self.assertIn("opened 10 min ago · this chat's house", lines[1])
+		self.assertEqual(price["context"], "")  # pricing runs never get it
+		self.assertEqual(ai_pricer._screen("", "not json"), "")
+
 	def test_status_hidden_for_others(self):
 		shim.conf["ai_pricer_users"] = ["lance.johnson@groundworkpro.com"]
 		shim.session.user = "german@groundworkpro.com"

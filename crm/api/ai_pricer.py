@@ -32,6 +32,7 @@ from __future__ import annotations
 import html
 import json
 import re
+import time
 import uuid
 
 import frappe
@@ -47,6 +48,7 @@ DEFAULT_USERS = ("*",)
 MAX_QUESTION = 2000
 MAX_NOTES = 6
 MAX_PAGE = 4000
+MAX_RECENT = 8
 SETUP_KEY = "comp_steps_setup"     # team-wide: how each of the 13 steps runs (tool, note, setting)
 TOOL_STEPS = tuple(range(1, 14))  # every step takes a tool (Exe, 2026-11-02); 6, 9, 12 default to Jev, the rest to code
 JEV_STEPS = (6, 9, 12)
@@ -414,9 +416,51 @@ def lead_info(lead: str):
 	}
 
 
+def _screen(open_lead: str = "", recent=None, chat_lead: str = "") -> str:
+	"""What the rep has open (Lance, 2026-12-08): the lead on screen now (its page or a lead modal) and the leads
+	they opened lately, newest first, so a question can mean "this one" or "the one I looked at before".
+	`recent` is the bubble's list [{name, at: epoch ms}]; leads the rep cannot read are left out."""
+	if isinstance(recent, str):
+		try:
+			recent = json.loads(recent or "[]")
+		except ValueError:
+			recent = []
+	items = [{"name": open_lead, "open": 1}] + [r for r in (recent if isinstance(recent, list) else []) if isinstance(r, dict)]
+	now_ms, seen, out = time.time() * 1000, set(), []
+	for item in items:
+		name = str(item.get("name") or "")[:140]
+		if not name or name in seen or len(seen) > MAX_RECENT:
+			continue
+		seen.add(name)
+		try:
+			if _is_property(name):
+				_check(name)
+			elif not (frappe.db.exists("CRM Lead", name) and frappe.has_permission("CRM Lead", "read", name)):
+				continue
+			doc = _doc(name)
+		except Exception:
+			continue
+		if item.get("open"):
+			when = "open on screen now"
+		else:
+			try:
+				mins = max(0, round((now_ms - float(item.get("at"))) / 60000))
+				when = "opened " + ("just now" if mins < 1 else f"{mins} min ago" if mins < 90 else f"{round(mins / 60)} h ago")
+			except (TypeError, ValueError):
+				when = "opened recently"
+		bits = [name, doc.get("lead_name") or "", _address(doc), f"status {doc.get('status')}" if doc.get("status") else "", when,
+		        "this chat's house" if name == chat_lead else ""]
+		out.append("- " + " · ".join(b for b in bits if b))
+	if not out:
+		return ""
+	return "WHAT THE REP HAS OPEN IN THE CRM (open now first, then recently opened, newest first):\n" + "\n".join(out)
+
+
 @frappe.whitelist(methods=["POST"])
-def ask(lead: str, kind: str = "price", question: str = "", history=None, chat=None, page: str = "", facts=None):
-	"""facts: house facts the rep fixed on a low-confidence card; saved on the lead and used from then on."""
+def ask(lead: str, kind: str = "price", question: str = "", history=None, chat=None, page: str = "", facts=None,
+        open_lead: str = "", recent=None):
+	"""facts: house facts the rep fixed on a low-confidence card; saved on the lead and used from then on.
+	open_lead / recent: what the rep has open in the CRM, given to follow-up questions (see _screen)."""
 	_guard()
 	_check(lead)
 	if isinstance(history, str):
@@ -427,7 +471,8 @@ def ask(lead: str, kind: str = "price", question: str = "", history=None, chat=N
 	if facts:
 		_check(lead, "write")
 	saved = save_facts(lead, facts) if facts else subject_facts(lead)
-	job = build_job(kind, lead, _address(doc), question, history, _notes(lead) if kind == "ask" else "", page, saved)
+	context = "\n\n".join(t for t in (_notes(lead), _screen(open_lead, recent, lead)) if t) if kind == "ask" else ""
+	job = build_job(kind, lead, _address(doc), question, history, context, page, saved)
 	_push(job)
 	meta = {"chat": _clean_chat(chat), "lead": lead, "user": job["user"], "kind": kind, "job": job["id"]}
 	if _log_supported():

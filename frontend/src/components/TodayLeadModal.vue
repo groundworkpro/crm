@@ -262,6 +262,7 @@ import { formatPhone } from '@/utils/phoneFormat'
 import { clickToCall } from '@/composables/clickToCall'
 import { Badge, Button, Dialog, FeatherIcon, call } from 'frappe-ui'
 import { computed, ref, watch } from 'vue'
+import { trackLeadModal } from '@/composables/openLeads'
 import { useRouter } from 'vue-router'
 
 const props = defineProps({
@@ -270,6 +271,8 @@ const props = defineProps({
 const emit = defineEmits(['openAddress', 'addressUpdated'])
 
 const show = defineModel({ type: Boolean })
+// Ask AI opens over this modal on this lead (composables/openLeads.js).
+trackLeadModal(() => (show.value ? props.item?.lead : ''))
 const router = useRouter()
 const tabIndex = ref(0)
 const tabs = [{ name: 'Activity', label: __('Activity') }]

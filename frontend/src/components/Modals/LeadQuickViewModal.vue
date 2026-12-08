@@ -144,12 +144,15 @@ import { usersStore } from '@/stores/users'
 import { statusesStore } from '@/stores/statuses'
 import { Avatar, Button, Dialog, FeatherIcon, call } from 'frappe-ui'
 import { computed, ref, watch } from 'vue'
+import { trackLeadModal } from '@/composables/openLeads'
 
 const props = defineProps({
   leadId: { type: String, default: '' },
 })
 
 const show = defineModel({ type: Boolean })
+// Ask AI opens over this modal on this lead (composables/openLeads.js).
+trackLeadModal(() => (show.value ? props.leadId : ''))
 
 const tabIndex = ref(0)
 const tabs = [{ name: 'Activity', label: __('Activity') }]

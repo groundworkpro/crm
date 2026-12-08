@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "vite build --base=/assets/crm/frontend/ && yarn copy-html-entry",
     "test:practice-recorder": "node scripts/test-practice-recorder.mjs",
+    "test:open-leads": "node scripts/test-open-leads.mjs",
     "copy-html-entry": "cp ../crm/public/frontend/index.html ../crm/www/crm.html",
     "serve": "vite preview"
   },
