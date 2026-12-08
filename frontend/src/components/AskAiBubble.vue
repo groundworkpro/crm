@@ -27,7 +27,7 @@
           class="ml-1 rounded px-1.5 py-0.5 text-xs"
           :class="online ? 'bg-surface-green-2 text-ink-green-7' : 'bg-surface-gray-2 text-ink-gray-6'"
         >
-          {{ online ? __('Pricer online') : __('Pricer offline') }}
+          {{ online ? __('AI online') : __('AI offline') }}
         </span>
         <Button variant="ghost" class="ml-auto" :title="__('New chat')" @click="reset">
           <template #icon><FeatherIcon name="refresh-cw" class="h-3.5 w-3.5" /></template>
@@ -84,16 +84,23 @@
           <LoadingIndicator class="h-4 w-4" />
           {{ __('Loading your last chat…') }}
         </div>
-        <div v-else-if="!messages.length" class="pt-6 text-center text-sm text-ink-gray-5">
+        <div v-else-if="!messages.length && mode.key === 'price'" class="pt-6 text-center text-sm text-ink-gray-5">
           <p v-if="lead">{{ __('Price this house: comps, after-repair value and offers in about a minute.') }}</p>
           <p v-else>{{ __('Pick a lead to price it.') }}</p>
           <Button v-if="lead" class="mt-3" variant="solid" :loading="busy" @click="price">
             {{ __('Price this house') }}
           </Button>
         </div>
+        <div v-else-if="!messages.length" class="pt-6 text-center text-sm text-ink-gray-5">
+          <p>{{ lead ? mode.intro : __('Pick a lead first.') }}</p>
+          <div v-if="lead" class="mt-3 flex flex-col items-center gap-2">
+            <Button v-for="q in mode.starters" :key="q" :disabled="busy" @click="run(mode.key, q)">{{ q }}</Button>
+          </div>
+        </div>
 
         <template v-for="(m, i) in messages" :key="i">
           <div v-if="m.role === 'user'" class="ml-10 rounded-lg bg-surface-gray-2 px-3 py-2 text-base text-ink-gray-9">
+            <div v-if="modeLabel(m.kind)" class="text-xs text-ink-gray-5">{{ modeLabel(m.kind) }}</div>
             {{ m.text }}
           </div>
           <div v-else-if="m.pending" class="flex items-center gap-2 text-sm text-ink-gray-5">
@@ -194,6 +201,23 @@
       <!-- One composer box: the text grows with what is typed (up to ~5 lines),
            no resize handle, and the send button sits inside it. -->
       <form class="border-t px-3 py-2.5" @submit.prevent="send">
+        <!-- What the AI is for in this chat: pricing (comps, the 13 steps) or the lead modes, which answer
+             from the lead's record (fields, notes, texts, calls, tasks) — ai_pricer.MODES. -->
+        <div class="mb-2 flex gap-1" role="radiogroup" :aria-label="__('Mode')">
+          <button
+            v-for="m in MODES"
+            :key="m.key"
+            type="button"
+            role="radio"
+            :aria-checked="mode.key === m.key"
+            class="h-7 rounded px-2 text-sm"
+            :class="mode.key === m.key ? 'bg-surface-gray-7 text-ink-white' : 'bg-surface-gray-2 text-ink-gray-7 hover:bg-surface-gray-3'"
+            :title="m.intro"
+            @click="setMode(m.key)"
+          >
+            {{ m.label }}
+          </button>
+        </div>
         <div
           class="flex items-end gap-1 rounded-lg border border-outline-gray-2 bg-surface-white py-1 pl-3 pr-1 focus-within:border-outline-gray-4"
           :class="!lead || busy ? 'opacity-60' : ''"
@@ -204,8 +228,8 @@
             rows="1"
             class="max-h-[120px] min-w-0 flex-1 resize-none border-none bg-transparent px-0 py-1 text-base leading-5 text-ink-gray-9 placeholder:text-ink-gray-4 focus:outline-none focus:ring-0"
             :disabled="!lead || busy"
-            :placeholder="lead ? __('Ask about this house…') : __('Pick a lead first')"
-            :title="lead ? __('e.g. what if it needs a full rehab?') : ''"
+            :placeholder="lead ? mode.placeholder : __('Pick a lead first')"
+            :title="lead ? mode.hint : ''"
             @input="grow"
             @keydown.enter.exact.prevent="send"
           />
@@ -284,6 +308,28 @@ const feedbackFor = ref(null)
 const loadingHistory = ref(false)
 const scroller = ref(null)
 const input = ref(null)
+// The modes (Lance, 2026-12-08: "more modes than just pricing"). Pricing questions go as `ask`; the rest as their own
+// kind, answered by the worker from the lead's record (crm/api/ai_pricer.py MODES, _lead_brief).
+const MODES = [
+  { key: 'price', label: __('Pricing'), placeholder: __('Ask about this house…'), hint: __('e.g. what if it needs a full rehab?'),
+    intro: __('Comps, after-repair value and offers.') },
+  { key: 'lead', label: __('Lead'), placeholder: __('Ask about this lead…'), hint: __('e.g. what did the seller say about timing?'),
+    intro: __('Where this lead stands, from its notes, texts, calls and tasks.'),
+    starters: [__('Where does this lead stand, and what should I do next?'), __('What is the seller\'s motivation and timeline?')] },
+  { key: 'write', label: __('Write'), placeholder: __('What should it say?'), hint: __('e.g. follow-up text after no answer'),
+    intro: __('Draft a text or email to the seller from what we know.'),
+    starters: [__('Draft a follow-up text to the seller'), __('Draft an email with our offer')] },
+  { key: 'call', label: __('Call prep'), placeholder: __('What do you want to cover?'), hint: __('e.g. how do I bring up price?'),
+    intro: __('Get ready for the next call: what we know, what to ask, how to handle pushback.'),
+    starters: [__('Prep me for my next call with this seller'), __('How should I handle it if they say the offer is too low?')] },
+]
+const MODE_KEY = 'crm-ask-ai-mode'
+const mode = ref(MODES.find((m) => m.key === localStorage.getItem(MODE_KEY)) || MODES[0])
+function setMode(key) {
+  mode.value = MODES.find((m) => m.key === key) || MODES[0]
+  localStorage.setItem(MODE_KEY, mode.value.key)
+}
+const modeLabel = (kind) => (kind && kind !== 'price' && kind !== 'ask' && MODES.find((m) => m.key === kind)?.label) || ''
 // Groups this conversation's rows in the server-side transcript (CRM AI Chat Message).
 const newChatId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')
 let chatId = newChatId()
@@ -528,7 +574,7 @@ async function run(kind, question = '', facts = null) {
     text: kind === 'price' ? __('Pulling comps and pricing… about a minute') : __('Thinking…'),
   }
   const hist = history()
-  if (question) messages.value.push({ role: 'user', text: question })
+  if (question) messages.value.push({ role: 'user', kind, text: question })
   if (facts) messages.value.push({ role: 'user', text: __('Re-price with: {0}', [factsText(facts)]) })
   messages.value.push(waiting)
   scrollDown()
@@ -631,6 +677,6 @@ function send() {
   if (!q || !lead.value || busy.value) return
   draft.value = ''
   nextTick(grow)
-  run('ask', q)
+  run(mode.value.key === 'price' ? 'ask' : mode.value.key, q)
 }
 </script>

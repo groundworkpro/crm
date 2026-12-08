@@ -70,6 +70,12 @@ entries for an area (grep it) before touching that area.
   Talk mirrors to Mattermost; it carries the comps link, the AI's ARV, the rep's
   ARV and the AI's math. `ArvFeedbackModal.vue` is the form; the Ask AI bubble
   mounts it next to each ARV. Tests: `unit_test_arv_feedback.py`.
+- **Ask AI modes beyond pricing** (2026-12-08) — Lance: "more modes than just pricing". A mode row above the
+  bubble's composer: Pricing (as before), Lead (where it stands, next step), Write (text or email to the seller),
+  Call prep. The lead modes send their own job kinds (`ai_pricer.MODES`) with `_lead_brief` (lead fields, notes,
+  comments, open tasks, call summaries, last 15 texts, last AI price) and need no address; the agentbox worker
+  (comping-computers `crm_worker.mode_reply`) answers them with `pi -p`, no comps. Saved comments are titled by mode.
+  `ai_suggestions.ensure_doctype` widens CRM AI Chat Message `kind`. Tests: `unit_test_ai_pricer.AiModesTest`.
 - **Ask AI pricer result links to the lead's comps page** (2026-10-26) — Lance:
   after the property pricer gives an ARV, reps need a quick way to the lead's
   comps page to put in repairs and the rest of the offer calcs. New

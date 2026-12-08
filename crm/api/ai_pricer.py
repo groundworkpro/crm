@@ -51,12 +51,23 @@ SETUP_KEY = "comp_steps_setup"     # team-wide: how each of the 13 steps runs (t
 TOOL_STEPS = tuple(range(1, 14))  # every step takes a tool (Exe, 2026-11-02); 6, 9, 12 default to Jev, the rest to code
 JEV_STEPS = (6, 9, 12)
 COMMENT_TITLE = "AI comping tool analysis"
+MODE_TITLES = {"lead": "Ask AI: lead summary", "write": "Ask AI: draft message", "call": "Ask AI: call prep"}
 RUN_SETUP_KEY = "ai_step_override:"  # + lead + ":" + user: a team member's step changes, used only on their runs of that lead
 FACTS_KEY = "ai_subject_facts:"    # + lead: house facts a rep typed in when the steps flagged them (low confidence)
 EXCLUDE_KEY = "ai_comp_exclude:"  # + lead: comps the team took out of this lead's 13-step runs [{address, why, by}]
 MAX_EXCLUDE = 30
 FACT_FIELDS = ("type", "sqft", "beds", "baths", "year_built", "lot_sqft")
 HOME_TYPES = ("single_family", "townhouse", "condo", "multi_family", "manufactured", "land")
+# Modes beyond pricing (Lance, 2026-12-08): the worker answers these from the lead's record (_lead_brief), no comps.
+#   lead: where it stands and the next step · write: a text or email to the seller · call: prep for the next call
+MODES = ("lead", "write", "call")
+MAX_TEXTS = 15
+LEAD_FIELDS = (
+	"lead_name", "status", "source", "lead_owner", "property_address", "property_type", "bedrooms", "bathrooms",
+	"square_footage", "year_built", "property_condition", "property_occupied_by", "asking_price", "arv", "acq_price",
+	"reason_for_sell", "duration_to_sell", "listed_with_realtor", "first_call_motivated", "first_call_on_price",
+	"best_call_time", "snooze_until", "lost_reason", "lost_notes", "lead_summary",
+)
 
 
 def _allowed(user=None) -> bool:
@@ -264,6 +275,43 @@ def _notes(lead: str) -> str:
 	return (pre + "\n".join(out)).strip()
 
 
+def _lead_brief(lead: str) -> str:
+	"""The lead's record as text for the non-pricing modes: its fields, notes, comments, open tasks, call summaries,
+	recent texts and the last AI price. For a property, its seller's lead. Each part is best-effort."""
+	name = _parent_lead(lead) if _is_property(lead) else lead
+	parts = [f"Today: {frappe.utils.nowdate()}. Rep asking: {frappe.utils.get_fullname(frappe.session.user)}."]
+	if name:
+		doc = frappe.get_doc("CRM Lead", name)
+		parts.append("\n".join(f"{f}: {str(doc.get(f)).strip()[:600]}" for f in LEAD_FIELDS if doc.get(f) not in (None, "", 0)))
+		try:  # status, source, first-call answers, open tasks, comments, prior call summaries
+			from crm.api.call_review_ai import _lead_context
+
+			parts.append(_lead_context("CRM Lead", name))
+		except Exception:
+			pass
+		try:
+			texts = frappe.get_all("Quo Message", filters={"reference_doctype": "CRM Lead", "reference_docname": name},
+			                       fields=["direction", "content", "message_date", "creation"], order_by="creation desc", limit=MAX_TEXTS)
+			if texts:
+				parts.append("Texts, oldest first:\n" + "\n".join(
+					f"- {str(t.get('message_date') or t.get('creation'))[:16]} {'SELLER' if t.get('direction') == 'Incoming' else 'US'}: "
+					f"{(t.get('content') or '').strip()[:400]}" for t in reversed(texts)))
+		except Exception:
+			pass
+	try:
+		if _log_supported():
+			p = frappe.get_all(CHAT_DOCTYPE, filters={"lead": lead, "role": "ai", "kind": "price", "error": 0},
+			                   fields=["text", "creation"], order_by="creation desc", limit=1)
+			if p:
+				parts.append(f"Last AI price ({str(p[0].creation)[:10]}): {p[0].text}")
+	except Exception:
+		pass
+	notes = _notes(lead)
+	if notes:
+		parts.append("Notes, newest first:\n" + notes)
+	return "\n\n".join(p for p in parts if p)
+
+
 def clean_facts(facts) -> dict:
 	"""The subject facts a rep may set: a known home type, or a positive number. Blank or junk is dropped."""
 	if isinstance(facts, str):
@@ -307,12 +355,12 @@ def save_facts(lead: str, facts) -> dict:
 
 def build_job(kind: str, lead: str, address: str, question: str = "", history=None, context: str = "", page: str = "",
               facts=None) -> dict:
-	if kind not in ("price", "ask", "decide"):
+	if kind not in ("price", "ask", "decide", *MODES):
 		frappe.throw(_("Unknown request {0}.").format(kind))
-	if not address:
+	if not address and kind not in MODES:
 		frappe.throw(_("This lead has no property address to price."))
 	question = (question or "").strip()[:MAX_QUESTION]
-	if kind == "ask" and not question:
+	if kind in ("ask", *MODES) and not question:
 		frappe.throw(_("Type a question first."))
 	hist = [
 		{"role": "ai" if m.get("role") == "ai" else "user", "text": str(m.get("text") or "")[:1500]}
@@ -427,7 +475,8 @@ def ask(lead: str, kind: str = "price", question: str = "", history=None, chat=N
 	if facts:
 		_check(lead, "write")
 	saved = save_facts(lead, facts) if facts else subject_facts(lead)
-	job = build_job(kind, lead, _address(doc), question, history, _notes(lead) if kind == "ask" else "", page, saved)
+	context = _notes(lead) if kind == "ask" else _lead_brief(lead) if kind in MODES else ""
+	job = build_job(kind, lead, _address(doc), question, history, context, page, saved)
 	_push(job)
 	meta = {"chat": _clean_chat(chat), "lead": lead, "user": job["user"], "kind": kind, "job": job["id"]}
 	if _log_supported():
@@ -593,13 +642,13 @@ def _para(text: str) -> str:
 	return "<p>" + html.escape(str(text)).replace("\n", "<br>") + "</p>"
 
 
-def comment_html(answer: dict | None, text: str = "", question: str = "", for_house: str = "") -> str:
+def comment_html(answer: dict | None, text: str = "", question: str = "", for_house: str = "", kind: str = "") -> str:
 	"""The AI's reply as a timeline comment: a price card in full, or the reply text.
 
 	Wrapped in `data-ai-comping` so the timeline can tag it "AI comping tool"
 	(CommentArea.vue); the bold title says the same where the tag is not drawn.
 	"""
-	out = ['<div data-ai-comping="1">', f"<p><b>{COMMENT_TITLE}</b></p>"]
+	out = ['<div data-ai-comping="1">', f"<p><b>{MODE_TITLES.get(kind, COMMENT_TITLE)}</b></p>"]
 	if for_house:
 		out.append("<p><b>For " + html.escape(for_house[:200]) + "</b></p>")
 	if question and question != "Price this house":
@@ -648,7 +697,7 @@ def _reply_for(lead: str, job: str):
 		rows = frappe.get_all(
 			CHAT_DOCTYPE,
 			filters={"lead": lead, "job": job},
-			fields=["role", "text", "answer", "error"],
+			fields=["role", "kind", "text", "answer", "error"],
 			order_by="creation asc",
 			limit=4,
 		)
@@ -656,12 +705,12 @@ def _reply_for(lead: str, job: str):
 		ai = next((r for r in rows if r.role == "ai" and not r.error), None)
 		if ai:
 			try:
-				return (json.loads(ai.answer) if ai.answer else None), ai.text or "", question
+				return (json.loads(ai.answer) if ai.answer else None), ai.text or "", question, ai.kind or ""
 			except ValueError:
-				return None, ai.text or "", question
+				return None, ai.text or "", question, ai.kind or ""
 	result = _read(job) or {}
 	if result.get("status") == "done" and (result.get("answer") or result.get("text")):
-		return result.get("answer"), result.get("text") or "", question
+		return result.get("answer"), result.get("text") or "", question, result.get("kind") or ""
 	frappe.throw(_("That AI reply is not available any more. Ask again, then save it."))
 
 
@@ -676,7 +725,7 @@ def save_comment(lead: str, job: str):
 	_guard()
 	_check_job_id(job)
 	_check(lead)
-	answer, text, question = _reply_for(lead, job)
+	answer, text, question, kind = _reply_for(lead, job)
 	for_house = ""
 	# An additional property's analysis goes on its seller's lead (where the reps work the deal, like a
 	# property's saved calc does), saying which house it is for; an unlinked property keeps it itself.
@@ -693,7 +742,7 @@ def save_comment(lead: str, job: str):
 			"comment_type": "Comment",
 			"reference_doctype": ref_dt,
 			"reference_name": ref,
-			"content": comment_html(answer, text, question, for_house),
+			"content": comment_html(answer, text, question, for_house, kind),
 			"comment_email": frappe.session.user,
 			"comment_by": frappe.session.user,
 		}

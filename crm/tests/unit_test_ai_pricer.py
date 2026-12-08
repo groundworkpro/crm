@@ -569,3 +569,50 @@ class AiPropertySubjectTest(_LogBase):
 		(c,) = [r for r in self.rows if r.get("doctype") == "Comment"]
 		self.assertEqual((c["reference_doctype"], c["reference_name"]), ("CRM Property", "PROP-00022"))
 		self.assertIsNone(out["on"])
+
+
+class AiModesTest(_LogBase):
+	"""Modes beyond pricing (lead, write, call): answered from the lead's record, no address needed."""
+
+	def test_mode_job_carries_lead_brief_and_needs_a_question(self):
+		R = shim._dict
+		doc = types.SimpleNamespace(name="CRM-LEAD-1", get=lambda k, d=None: {
+			"lead_name": "Donna", "status": "Contacted", "reason_for_sell": "moving to Tulsa", "arv": 0}.get(k, d))
+		shim.get_doc.side_effect = lambda arg, *a: types.SimpleNamespace(insert=lambda **k: self.rows.append(arg)) if isinstance(arg, dict) else doc
+
+		def get_all(doctype, **kw):
+			if doctype == "Quo Message":
+				return [R(direction="Incoming", content="Call me Friday", message_date="2026-12-01 10:00:00", creation=None),
+				        R(direction="Outgoing", content="Still selling?", message_date="2026-11-30 09:00:00", creation=None)]
+			if doctype == "FCRM Note":
+				return [R(title="Call", content="<p>Roof leaks</p>", creation="2026-11-29 10:00")]
+			return []
+		shim.get_all.side_effect = get_all
+		import re
+
+		try:
+			with mock.patch.object(shim.utils, "strip_html", lambda h: re.sub("<[^>]+>", "", h), create=True):
+				with self.assertRaises(shim.ValidationError):
+					ai_pricer.ask("CRM-LEAD-1", "write", "  ")
+				ai_pricer.ask("CRM-LEAD-1", "write", "Draft a follow-up text")
+		finally:
+			shim.get_all.side_effect = None
+		job = json.loads(self.r.lists[ai_pricer.QUEUE][-1])
+		self.assertEqual((job["kind"], job["question"]), ("write", "Draft a follow-up text"))
+		ctx = job["context"]
+		for bit in ("status: Contacted", "reason_for_sell: moving to Tulsa", "Roof leaks"):
+			self.assertIn(bit, ctx)
+		self.assertNotIn("arv:", ctx)
+		self.assertLess(ctx.index("US: Still selling?"), ctx.index("SELLER: Call me Friday"))  # oldest first
+		self.assertEqual(self.rows[-1]["kind"], "write")
+
+	def test_mode_needs_no_address_but_unknown_kind_refused(self):
+		self.assertEqual(ai_pricer.build_job("lead", "L", "", "where is it?")["kind"], "lead")
+		with self.assertRaises(shim.ValidationError):
+			ai_pricer.build_job("price", "L", "")
+		with self.assertRaises(shim.ValidationError):
+			ai_pricer.build_job("poem", "L", "addr", "x")
+
+	def test_comment_title_says_the_mode(self):
+		self.assertIn("<b>Ask AI: draft message</b>", ai_pricer.comment_html(None, "Hi Donna", "Draft a text", kind="write"))
+		self.assertIn("<b>AI comping tool analysis</b>", ai_pricer.comment_html(None, "x", kind="ask"))

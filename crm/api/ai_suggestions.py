@@ -30,7 +30,7 @@ CHAT_DOCTYPE = "CRM AI Chat Message"
 STATUSES = ("New", "Accepted", "Rejected", "Added to skill")
 SOURCES = ("Disagree", "Chat", "Comps page")
 SCOPES = ("Teach the agent", "This house only")
-CHAT_KINDS = ("price", "ask", "decide", "change")
+CHAT_KINDS = ("price", "ask", "decide", "change", "lead", "write", "call")
 MAX_TEXT = 8000
 
 FIELDS = [
