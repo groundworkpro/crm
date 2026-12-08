@@ -19,7 +19,7 @@
         <div v-if="property !== 'lead'" class="-mt-2 text-sm text-ink-gray-5">
           {{
             __(
-              'Address, county and parcel ID come from this property (county and parcel ID from its latest tax pull). Seller names come from the lead.',
+              'Address, county and parcel ID come from this property (county and parcel ID from its latest tax pull).',
             )
           }}
         </div>
@@ -39,8 +39,22 @@
           ]"
         />
 
-        <!-- Seller 1 is the lead; if the lead has no email on file, ask for one
-             (optional — Documenso doesn't require it). -->
+        <!-- Seller names start as the owners on the latest tax pull (Dennis,
+             2026-12-08), else the lead's name; the rep can edit them. -->
+        <div class="flex flex-col gap-1">
+          <FormControl
+            type="text"
+            :label="isTermination ? __('Property owner') : __('Seller 1 full legal name')"
+            v-model="seller1Name"
+            :placeholder="sellersLoading ? __('Loading…') : __('John Q. Seller')"
+          />
+          <div v-if="sellerSourceNote" class="text-xs text-ink-gray-5">
+            {{ sellerSourceNote }}
+          </div>
+        </div>
+
+        <!-- If the lead has no email on file, ask for one
+             (optional — DocuSeal doesn't require it). -->
         <FormControl
           v-if="!isTermination && !leadHasEmail"
           type="email"
@@ -60,7 +74,7 @@
           ]"
         />
 
-        <!-- Seller 1 comes from the lead; only Seller 2 needs collecting. -->
+        <!-- Seller 2: prefilled from the tax record's second owner. -->
         <div
           v-if="!isTermination && sellerCount === '2'"
           class="flex flex-col gap-3 rounded-md bg-surface-gray-2 px-3 py-3"
@@ -201,6 +215,11 @@ const show = defineModel({ type: Boolean })
 const template = ref('standard')
 const sellerCount = ref('1')
 const seller1Email = ref('')
+const seller1Name = ref('')
+// Where the prefilled names came from: 'tax' | 'lead' | '' (not loaded).
+const sellerSource = ref('')
+const taxOwnerNames = ref([])
+const sellersLoading = ref(false)
 const seller2Name = ref('')
 const seller2Email = ref('')
 const loading = ref(false)
@@ -248,6 +267,51 @@ async function loadLinkedProperties() {
     linkedProperties.value = []
   }
 }
+const sellerSourceNote = computed(() => {
+  if (sellerSource.value === 'tax') {
+    const extra = taxOwnerNames.value.length > 2
+      ? ' ' + __('The record lists {0} owners; only two fit the agreement.', [taxOwnerNames.value.length])
+      : ''
+    return __('From the tax record. Edit if needed.') + extra
+  }
+  if (sellerSource.value === 'lead')
+    return __('No tax record pulled for this property, so this is the lead’s name.')
+  return ''
+})
+
+// Prefill the seller names from the newest tax pull of the chosen house.
+let sellersReq = 0
+async function loadSellers() {
+  const lead = props.referenceDoc?.name
+  if (!lead) return
+  const req = ++sellersReq
+  sellersLoading.value = true
+  try {
+    const res = await call('crm.api.agreement.get_agreement_sellers', {
+      lead,
+      property: property.value !== 'lead' ? property.value : undefined,
+    })
+    if (req !== sellersReq) return
+    const names = res?.names || []
+    sellerSource.value = res?.source || ''
+    taxOwnerNames.value = res?.source === 'tax' ? names : []
+    seller1Name.value = names[0] || props.referenceDoc?.lead_name || ''
+    sellerCount.value = names.length > 1 ? '2' : '1'
+    seller2Name.value = names[1] || ''
+  } catch (e) {
+    if (req !== sellersReq) return
+    sellerSource.value = ''
+    taxOwnerNames.value = []
+    seller1Name.value = props.referenceDoc?.lead_name || ''
+  } finally {
+    if (req === sellersReq) sellersLoading.value = false
+  }
+}
+
+watch(property, () => {
+  if (show.value) loadSellers()
+})
+
 const leadHasEmail = computed(() => !!props.referenceDoc?.email)
 const isTermination = computed(() => template.value === 'termination')
 
@@ -261,10 +325,14 @@ watch(show, (open) => {
   template.value = 'standard'
   sellerCount.value = '1'
   seller1Email.value = ''
+  seller1Name.value = ''
   seller2Name.value = ''
   seller2Email.value = ''
+  sellerSource.value = ''
+  taxOwnerNames.value = []
   property.value = 'lead'
   loadLinkedProperties()
+  loadSellers()
 }, { immediate: true })
 
 function copy(text) {
@@ -294,6 +362,12 @@ function copyAll() {
 async function createDraft() {
   const lead = props.referenceDoc?.name
   if (!lead || loading.value) return
+  if (!seller1Name.value.trim()) {
+    error.value = isTermination.value
+      ? __('Enter the property owner’s name.')
+      : __('Enter the seller’s name.')
+    return
+  }
   if (!isTermination.value && sellerCount.value === '2' && !seller2Name.value) {
     error.value = __('Enter the second seller’s name.')
     return
@@ -305,6 +379,7 @@ async function createDraft() {
       lead,
       template: template.value,
       two_sellers: sellerCount.value,
+      seller1_name: seller1Name.value.trim(),
       seller1_email: seller1Email.value,
       seller2_name: seller2Name.value,
       seller2_email: seller2Email.value,

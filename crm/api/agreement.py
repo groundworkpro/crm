@@ -184,6 +184,109 @@ def _latest_pull_facts(prop: str) -> dict:
 	return facts
 
 
+# --------------------------------------------------------------------------- #
+# seller names from the tax record
+# --------------------------------------------------------------------------- #
+# Dennis (2026-12-08, #bugs): every agreement should start with the owner
+# name(s) on the tax record we pulled, still editable. The Create Agreement
+# modal asks `get_agreement_sellers` for them and prefills Seller 1 / Seller 2
+# (and the seller count); whatever the rep leaves in the boxes goes to
+# `create_docuseal_agreement(seller1_name=, seller2_name=)`.
+
+
+def _pull_owner_names(raw, owner_name: str = "") -> list:
+	"""Owner names off a stored tax pull: REAPI owner1/owner2, BatchData owner
+	names, else the flattened `owner_name` split on " & "."""
+	try:
+		p = json.loads(raw) if isinstance(raw, str) else (raw or {})
+	except (ValueError, TypeError):
+		p = {}
+	if not isinstance(p, dict):
+		p = {}
+	names = []
+	info = p.get("ownerInfo")
+	if isinstance(info, dict):
+		names = [info.get("owner1FullName"), info.get("owner2FullName")]
+		if not any(names) and info.get("companyName"):
+			names = [info.get("companyName")]
+	elif isinstance(p.get("owner"), dict):
+		owner = p["owner"]
+		listed = owner.get("names")
+		if isinstance(listed, list):
+			for n in listed:
+				if isinstance(n, dict):
+					n = n.get("full") or n.get("fullName") or " ".join(
+						x for x in (n.get("first"), n.get("middle"), n.get("last")) if x
+					)
+				names.append(n)
+		if not any(names):
+			names = [owner.get("fullName")]
+	if not any(names):
+		names = (owner_name or "").split(" & ")
+	out = []
+	for n in names:
+		n = re.sub(r"\s+", " ", str(n or "")).strip()
+		if n and n.lower() not in [x.lower() for x in out]:
+			out.append(n)
+	return out
+
+
+def _tax_owner_names(lead: str, prop: str = "") -> list:
+	"""Owner names from the newest matched tax pull of the lead's house or of a
+	linked property; [] when there is none (never raises)."""
+	if prop:
+		attempts = [{"property": prop, "matched": 1}]
+	else:
+		# A pull of a linked property is a different house; skip it, but still
+		# work on a site whose pull doctype has no `property` column.
+		attempts = [
+			{"lead": lead, "matched": 1, "property": ["is", "not set"]},
+			{"lead": lead, "matched": 1},
+		]
+	rows = None
+	for filters in attempts:
+		try:
+			rows = frappe.get_all(
+				TAX_PULL_DOCTYPE,
+				filters=filters,
+				fields=["owner_name", "raw_response"],
+				order_by="creation desc",
+				limit_page_length=1,
+			)
+			break
+		except Exception:
+			continue
+	if not rows:
+		return []
+	return _pull_owner_names(rows[0].get("raw_response"), rows[0].get("owner_name") or "")
+
+
+def _lead_seller_name(leaddoc) -> str:
+	return (leaddoc.get("lead_name") or "").strip() or (
+		((leaddoc.get("first_name") or "") + " " + (leaddoc.get("last_name") or "")).strip()
+	)
+
+
+@frappe.whitelist()
+def get_agreement_sellers(lead: str, property: str = None):
+	"""Seller names to prefill Create Agreement with.
+
+	`names` are the owners on the newest tax pull (lead's house, or `property`
+	when given), `source` "tax"; without a pull, the lead's own name, "lead"."""
+	if not frappe.db.exists("CRM Lead", lead):
+		frappe.throw(_("Lead not found"), frappe.DoesNotExistError)
+	if not frappe.has_permission("CRM Lead", "read", lead):
+		frappe.throw(_("Not permitted"), frappe.PermissionError)
+	prop = (property or "").strip()
+	if prop:
+		_linked_property(lead, prop)
+	names = _tax_owner_names(lead, prop)
+	if names:
+		return {"names": names, "source": "tax"}
+	name = _lead_seller_name(frappe.get_doc("CRM Lead", lead))
+	return {"names": [name] if name else [], "source": "lead"}
+
+
 def _state_from_address(addr: str) -> str:
 	""""…, Norfolk, VA 23513" -> "VA" (last 2-letter word before a ZIP or the end)."""
 	m = re.search(r"\b([A-Z]{2})\b\s*(\d{5}(-\d{4})?)?\s*$", (addr or "").strip())
@@ -434,6 +537,7 @@ def create_docuseal_agreement(
 	seller2_email: str = None,
 	buyer: str = None,
 	property: str = None,
+	seller1_name: str = None,
 ):
 	"""Create a DocuSeal submission for a lead; return self-serve signing links.
 
@@ -477,10 +581,9 @@ def create_docuseal_agreement(
 	if "@" not in buyer_email:
 		buyer_email = "acq@groundworkpro.com"
 
-	# Seller 1 = the lead.
-	seller1_name = (leaddoc.get("lead_name") or "").strip() or (
-		((leaddoc.get("first_name") or "") + " " + (leaddoc.get("last_name") or "")).strip()
-	)
+	# Seller 1 = the name the rep confirmed in the modal (prefilled from the tax
+	# record), else the lead.
+	seller1_name = re.sub(r"\s+", " ", seller1_name or "").strip() or _lead_seller_name(leaddoc)
 	seller1_email = (seller1_email or leaddoc.get("email") or "").strip()
 	seller2_name = (seller2_name or "").strip()
 	seller2_email = (seller2_email or "").strip()
