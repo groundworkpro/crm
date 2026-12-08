@@ -13,6 +13,7 @@
   >
     <div
       v-if="open"
+      ref="panel"
       class="flex w-[400px] max-w-[calc(100vw-2.5rem)] flex-col overflow-hidden rounded-xl border bg-surface-white shadow-2xl"
       :style="{ height: place.height + 'px' }"
     >
@@ -205,14 +206,14 @@
              from the lead's record (fields, notes, texts, calls, tasks) — ai_pricer.MODES. -->
         <div class="mb-2 flex gap-1" role="radiogroup" :aria-label="__('Mode')">
           <button
-            v-for="m in MODES"
+            v-for="(m, i) in MODES"
             :key="m.key"
             type="button"
             role="radio"
             :aria-checked="mode.key === m.key"
             class="h-7 rounded px-2 text-sm"
             :class="mode.key === m.key ? 'bg-surface-gray-7 text-ink-white' : 'bg-surface-gray-2 text-ink-gray-7 hover:bg-surface-gray-3'"
-            :title="m.intro"
+            :title="`${m.intro} (${ALT}${i + 1})`"
             @click="setMode(m.key)"
           >
             {{ m.label }}
@@ -244,7 +245,7 @@
       v-if="mini"
       ref="bubble"
       class="flex h-9 w-9 cursor-move touch-none select-none items-center justify-center rounded-full bg-surface-gray-7 text-ink-white opacity-70 shadow-lg hover:opacity-100"
-      :title="__('Show Ask AI (drag to move)')"
+      :title="__('Show Ask AI (drag to move) · {0}', [OPEN_KEY])"
       @pointerdown="startDrag"
       @click="!wasDrag() && setMini(false)"
     >
@@ -258,7 +259,7 @@
     >
       <button
         class="flex h-full items-center gap-2 rounded-l-full pl-4 pr-3 hover:bg-surface-gray-6"
-        :title="__('Ask AI to price a house (drag to move)')"
+        :title="__('Ask AI (drag to move) · {0}', [OPEN_KEY])"
         @click="!wasDrag() && toggle()"
       >
         <FeatherIcon :name="open ? (place.below ? 'chevron-up' : 'chevron-down') : 'zap'" class="h-4 w-4" />
@@ -293,6 +294,7 @@ import SaveArvButton from '@/components/SaveArvButton.vue'
 import PricerCompsLink from '@/components/PricerCompsLink.vue'
 import LowConfidenceWhy from '@/components/LowConfidenceWhy.vue'
 import ArvFeedbackModal from '@/components/Modals/ArvFeedbackModal.vue'
+import { useKeyboardShortcuts } from '@/composables/useKeyboardShortcuts'
 
 const route = useRoute()
 const enabled = ref(false)
@@ -329,6 +331,40 @@ function setMode(key) {
   mode.value = MODES.find((m) => m.key === key) || MODES[0]
   localStorage.setItem(MODE_KEY, mode.value.key)
 }
+
+// Keyboard: Cmd/Ctrl+J opens Ask AI with the cursor in the box (again: closes it); Alt/Option+1–4 picks the mode
+// while it is open; Esc closes it from inside. All work while typing and over a modal (the lead modal).
+const MAC = /Mac|iP(hone|ad)/.test(navigator.platform)
+const OPEN_KEY = MAC ? '⌘J' : 'Ctrl+J'
+const ALT = MAC ? '⌥' : 'Alt+'
+const panel = ref(null)
+function openByKey() {
+  if (open.value) return (open.value = false)
+  if (mini.value) setMini(false)
+  toggle()
+  nextTick(() => input.value?.focus())
+}
+useKeyboardShortcuts({
+  active: () => enabled.value,
+  ignoreTyping: false,
+  skipWhenDialogOpen: false,
+  shortcuts: [
+    { match: (e) => (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'j', action: openByKey },
+    {
+      // e.code, not e.key: on a Mac Option+1 types "¡".
+      match: (e) => open.value && e.altKey && !e.metaKey && !e.ctrlKey && /^Digit[1-9]$/.test(e.code) && +e.code.slice(5) <= MODES.length,
+      action: (e) => {
+        setMode(MODES[+e.code.slice(5) - 1].key)
+        nextTick(() => input.value?.focus())
+      },
+    },
+    {
+      match: (e) => open.value && e.key === 'Escape' && panel.value?.contains(document.activeElement),
+      action: () => (open.value = false),
+      stopPropagation: true,
+    },
+  ],
+})
 const modeLabel = (kind) => (kind && kind !== 'price' && kind !== 'ask' && MODES.find((m) => m.key === kind)?.label) || ''
 // Groups this conversation's rows in the server-side transcript (CRM AI Chat Message).
 const newChatId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')
