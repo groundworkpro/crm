@@ -55,7 +55,7 @@
                 :class="isOut(it.item) ? 'items-end' : 'items-start'"
               >
                 <div
-                  class="max-w-[85%] rounded-2xl px-3 py-1.5 text-sm"
+                  class="max-w-[85%] rounded-2xl px-3 py-1.5 text-sm [overflow-wrap:anywhere]"
                   :class="isOut(it.item) ? 'bg-blue-500 text-white' : 'bg-surface-gray-3 text-ink-gray-8'"
                 >
                   <SMSMedia

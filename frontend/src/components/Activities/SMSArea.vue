@@ -49,7 +49,7 @@
         </div>
         <div
           :id="sms.name"
-          class="group/message relative rounded-lg p-1.5 pl-2 text-base shadow-sm whitespace-pre-wrap"
+          class="group/message relative rounded-lg p-1.5 pl-2 text-base shadow-sm whitespace-pre-wrap [overflow-wrap:anywhere]"
           :class="
             sms.status == 'scheduled'
               ? 'border border-dashed border-blue-400 bg-surface-blue-1 text-ink-gray-9'

@@ -352,7 +352,7 @@
               </template>
             </div>
             <div
-              class="max-w-[78%] whitespace-pre-wrap rounded-lg px-2.5 py-1.5 text-sm"
+              class="max-w-[78%] whitespace-pre-wrap [overflow-wrap:anywhere] rounded-lg px-2.5 py-1.5 text-sm"
               :class="
                 activity.status == 'scheduled'
                   ? 'border border-dashed border-blue-400 bg-surface-blue-1 text-ink-gray-8'
