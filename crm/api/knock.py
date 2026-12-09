@@ -333,3 +333,206 @@ def sync(payload):
 		except Exception:
 			frappe.db.rollback()
 			raise
+
+
+# BEING WORKED ---------------------------------------------------------------
+#
+# POST crm.api.knock.worked(payload). Read-only. Knock asks before it imports a
+# CRM seller and before every automated text (sequence step, AI follow-up):
+# is a teammate already working this number? Dennis, 2026-12-09: Shirley
+# Mesecher (CRM-LEAD-2026-00158) got Knock AI texts while he was calling and
+# texting her himself. "Being worked" is either
+#   * an open CRM Task on the lead (not Done / Canceled), or
+#   * a person texted or called the number in the last WORKED_DAYS days:
+#     an outgoing Quo Message that is not a Sequence text (CRM sequences file
+#     as Sequence) and not Knock's own (knock-text-…: Knock knows its own
+#     thread), an outgoing call, or a call from them that was picked up.
+# Knock holds the text when this call fails: it never sends blind.
+
+WORKED_DAYS = 45
+WORKED_MAX = 1000
+CLOSED_TASKS = ("Done", "Canceled")
+
+
+@dataclass(frozen=True)
+class Ask:
+	key: str
+	digits: str
+	crm_id: str = ""
+
+
+def parse_worked(payload):
+	p = json.loads(payload) if isinstance(payload, str) else payload
+	if not isinstance(p, dict) or not isinstance(p.get("numbers"), list):
+		raise ValueError("want {numbers: [{key, phone, crm_id?}], days?}")
+	if len(p["numbers"]) > WORKED_MAX:
+		raise ValueError(f"at most {WORKED_MAX} numbers per call")
+	days = p.get("days", WORKED_DAYS)
+	if not isinstance(days, int) or isinstance(days, bool) or not 1 <= days <= 365:
+		raise ValueError("days must be a whole number from 1 to 365")
+	asks = []
+	for n in p["numbers"]:
+		if not isinstance(n, dict):
+			raise ValueError("each number must be an object")
+		key, phone, crm_id = (str(n.get(k) or "").strip() for k in ("key", "phone", "crm_id"))
+		if not key:
+			raise ValueError("each number needs a key")
+		asks.append(Ask(key, phone_digits(phone), crm_id if crm_id.startswith("CRM-LEAD-") else ""))
+	return asks, days
+
+
+def _short(value):
+	if not value:
+		return ""
+	if isinstance(value, str):
+		value = datetime.fromisoformat(value[:19])
+	return value.strftime("%b ") + str(value.day)
+
+
+def _who(user, names):
+	return names.get(user or "") or "A teammate"
+
+
+def worked_reasons(asks, leads, tasks, texts, calls, names):
+	"""Why each asked number is being worked, by ask key; absent = not worked.
+
+	`leads`: (lead name, its seller digits) pairs. `tasks`: open tasks with
+	reference_docname, title, assigned_to, due_date. `texts` / `calls`: rows
+	already limited to human activity in the window, with `digits` (the
+	seller's number) and reference_docname, user, at. `names`: email -> name.
+	An open task wins; else the newest text or call says who and when.
+	"""
+	by_digits = {}
+	for name, digits in leads:
+		if digits:
+			by_digits.setdefault(digits, set()).add(name)
+	open_tasks = {}
+	for t in sorted(tasks, key=lambda t: str(t.get("due_date") or "")):
+		open_tasks.setdefault(t["reference_docname"], t)
+	activity = sorted(
+		[("texted", r) for r in texts] + [("called", r) for r in calls],
+		key=lambda kr: str(kr[1].get("at") or ""), reverse=True,
+	)
+	out = {}
+	for ask in asks:
+		mine = set(by_digits.get(ask.digits, ())) | ({ask.crm_id} if ask.crm_id else set())
+		task = next((open_tasks[n] for n in sorted(mine) if n in open_tasks), None)
+		if task:
+			due = _short(task.get("due_date"))
+			out[ask.key] = (
+				f"open task “{task.get('title') or 'Task'}” for {_who(task.get('assigned_to'), names)}"
+				+ (f", due {due}" if due else "")
+			)
+			continue
+		for kind, r in activity:
+			if (ask.digits and r.get("digits") == ask.digits) or r.get("reference_docname") in mine:
+				out[ask.key] = f"{_who(r.get('user'), names)} {kind} them {_short(r.get('at'))}"
+				break
+	return out
+
+
+@frappe.whitelist(methods=["POST"])
+def worked(payload):
+	if frappe.session.user == "Guest":
+		frappe.throw("Sign in required", frappe.PermissionError)
+	if not frappe.has_permission("CRM Lead", "read"):
+		frappe.throw("Not permitted to read CRM leads", frappe.PermissionError)
+	try:
+		asks, days = parse_worked(payload)
+	except (ValueError, TypeError, json.JSONDecodeError) as e:
+		frappe.throw(str(e), frappe.ValidationError)
+	digits = sorted({a.digits for a in asks if a.digits})
+	ids = sorted({a.crm_id for a in asks if a.crm_id})
+	if not digits and not ids:
+		return {"worked": {}, "days": days}
+	since = frappe.utils.add_to_date(frappe.utils.now_datetime(), days=-days)
+	leads = _leads_by_digits(digits)
+	lead_names = sorted({n for n, _ in leads} | set(ids))
+	tasks = frappe.get_all(
+		"CRM Task",
+		filters={
+			"reference_doctype": "CRM Lead", "reference_docname": ["in", lead_names],
+			"status": ["not in", CLOSED_TASKS],
+		},
+		fields=["reference_docname", "title", "assigned_to", "due_date"],
+		limit_page_length=0,
+	)
+	texts, calls = _human_activity(digits, lead_names, since)
+	users = {r["user"] for r in texts + calls if r.get("user")}
+	users |= {t.get("assigned_to") for t in tasks if t.get("assigned_to")}
+	users.discard("Administrator")
+	names = {
+		u.name: (u.first_name or u.full_name or u.name)
+		for u in frappe.get_all(
+			"User", filters={"name": ["in", sorted(users) or [""]]},
+			fields=["name", "first_name", "full_name"],
+		)
+	}
+	return {"worked": worked_reasons(asks, leads, tasks, texts, calls, names), "days": days}
+
+
+def _leads_by_digits(digits):
+	"""(lead name, asked digits) for every lead with one of these numbers.
+	Lead phones are stored every which way ("(319) 572-9504", "+1319…")."""
+	if not digits:
+		return []
+	asked = set(digits)
+	both = digits + ["1" + d for d in digits]
+	out = []
+	for r in frappe.db.sql("""
+		select name, phone, mobile_no from `tabCRM Lead`
+		where regexp_replace(coalesce(mobile_no, ''), '[^0-9]', '') in %(both)s
+		   or regexp_replace(coalesce(phone, ''), '[^0-9]', '') in %(both)s
+	""", {"both": both}, as_dict=True):
+		for d in {phone_digits(r.mobile_no), phone_digits(r.phone)} & asked:
+			out.append((r.name, d))
+	return out
+
+
+def _human_activity(digits, lead_names, since):
+	"""People's texts and calls with these numbers / leads since `since`, as
+	{digits, reference_docname, user, at}. Quo and call logs store E.164.
+	Who: the Quo line's owner first (Quo credits app texts to the workspace
+	owner, see activity_progress._text_events), then sent_by / caller."""
+	from crm.api import telephony
+
+	plus = ["+1" + d for d in digits] or [""]
+	leads = lead_names or [""]
+	lines = telephony.line_owners()
+	texts = []
+	if frappe.db.exists("DocType", MESSAGE):
+		meta = frappe.get_meta(MESSAGE)
+		sender = "sent_by" if meta.has_field("sent_by") else "null"
+		human = "and coalesce(activity_source, '') != 'Sequence'" if meta.has_field("activity_source") else ""
+		texts = frappe.db.sql(f"""
+			select `from`, `to`, reference_docname, {sender} as sent_by, owner, message_date as at
+			from `tab{MESSAGE}`
+			where direction = 'Outgoing' and message_date >= %(since)s {human}
+			  and name not like 'knock-text-%%'
+			  and (`to` in %(plus)s or (reference_doctype = 'CRM Lead' and reference_docname in %(leads)s))
+		""", {"since": since, "plus": plus, "leads": leads}, as_dict=True)
+	calls = frappe.db.sql("""
+		select type, `from`, `to`, caller, receiver, reference_docname, start_time as at
+		from `tabCRM Call Log`
+		where start_time >= %(since)s and (type = 'Outgoing' or status = 'Completed')
+		  and (`to` in %(plus)s or `from` in %(plus)s
+		       or (reference_doctype = 'CRM Lead' and reference_docname in %(leads)s))
+	""", {"since": since, "plus": plus, "leads": leads}, as_dict=True)
+	text_rows = [
+		{
+			"digits": phone_digits(r.get("to")), "reference_docname": r.get("reference_docname"),
+			"user": lines.get(phone_digits(r.get("from"))) or r.get("sent_by") or r.get("owner"),
+			"at": r.get("at"),
+		}
+		for r in texts
+	]
+	call_rows = []
+	for r in calls:
+		out = r.get("type") == "Outgoing"
+		call_rows.append({
+			"digits": phone_digits(r.get("to") if out else r.get("from")),
+			"reference_docname": r.get("reference_docname"),
+			"user": r.get("caller") or r.get("receiver") or lines.get(phone_digits(r.get("from") if out else r.get("to"))),
+			"at": r.get("at"),
+		})
+	return text_rows, call_rows
