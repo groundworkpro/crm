@@ -33,6 +33,7 @@
             { label: __('Standard, no assignment (we resell after closing)'), value: 'resale' },
             { label: __('Novation (+ Attorney-in-Fact page)'), value: 'novation' },
             { label: __('SubTo (buyer takes over the existing mortgage)'), value: 'subto' },
+            { label: __('SubTo Hybrid (existing loan + seller financing)'), value: 'subto_hybrid' },
             { label: __('Amendment (price / closing date / other)'), value: 'amendment' },
             { label: __('Cancellation / release of earnest money'), value: 'cancellation' },
             { label: __('Unilateral termination (no earnest money)'), value: 'termination' },

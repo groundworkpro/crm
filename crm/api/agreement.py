@@ -356,6 +356,7 @@ def _resolve_template_ids(
 	want_termination: bool = False,
 	want_subto: bool = False,
 	want_resale: bool = False,
+	want_subto_hybrid: bool = False,
 ):
 	"""Resolve the template id(s) for this deal; newest id wins per match.
 
@@ -367,6 +368,14 @@ def _resolve_template_ids(
 	  Unilateral Termination - No EMD                    (Buyer only)
 	  SubTo Purchase Agreement - One Seller / - Two Sellers (Buyer + Seller(s))
 	  Resale Purchase Agreement - One Seller / - Two Sellers (Buyer + Seller(s))
+	  SubTo Hybrid Purchase Agreement - One Seller / - Two Sellers (Buyer + Seller(s))
+
+	SubTo Hybrid (2026-12-09, Dennis) is his subject-to + seller-financing
+	"Offer to Purchase and Contract": every blank is an optional Buyer field,
+	signer dates stamp the signing day. Built by
+	frappe-crm-deploy/agreements/subto-hybrid/make.py. Its name starts with
+	neither "SubTo Purchase Agreement" nor "Purchase Agreement", so the SubTo
+	and Standard matches never pick it.
 
 	Resale (2026-11-13, Dennis) is the Standard Purchase Agreement with the
 	assignment language removed: no "and/or assigns", no assignment exit; we
@@ -420,6 +429,12 @@ def _resolve_template_ids(
 		if not termination:
 			frappe.throw(_("No matching DocuSeal Unilateral Termination template was found."))
 		return [termination["id"]], termination["name"]
+
+	if want_subto_hybrid:
+		hybrid = _best(lambda n: n.startswith("SubTo Hybrid Purchase Agreement") and (("Two" in n) == want_two))
+		if not hybrid:
+			frappe.throw(_("No matching DocuSeal SubTo Hybrid Purchase Agreement template was found."))
+		return [hybrid["id"]], hybrid["name"]
 
 	if want_subto:
 		subto = _best(lambda n: n.startswith("SubTo Purchase Agreement") and (("Two" in n) == want_two))
@@ -566,6 +581,7 @@ def create_docuseal_agreement(
 	want_termination = template_key in ("termination", "unilateral_termination", "termination_no_emd")
 	want_aif = template_key in ("novation", "aif")
 	want_subto = template_key in ("subto", "subject_to", "subject-to")
+	want_subto_hybrid = template_key in ("subto_hybrid", "subto-hybrid", "hybrid")
 	want_resale = template_key in ("resale", "no_assignment", "no-assignment")
 	# `two_sellers` arrives as a seller *count* ("1" / "2") from the modal, so
 	# "1" must mean one seller — don't run it through the generic `_truthy`
@@ -592,7 +608,7 @@ def create_docuseal_agreement(
 
 	template_ids, template_title = _resolve_template_ids(
 		want_aif, want_two, want_amendment, want_cancellation, want_termination, want_subto,
-		want_resale,
+		want_resale, want_subto_hybrid,
 	)
 
 	subject = _subject_facts(leaddoc, propdoc)
@@ -625,6 +641,19 @@ def create_docuseal_agreement(
 			"Property Owner": seller1_name,
 			"Phone": (leaddoc.get("mobile_no") or leaddoc.get("phone") or "").strip(),
 			"Property Address": addr,
+			"Signer Name": buyer_name,
+		})
+	elif want_subto_hybrid:
+		# SubTo Hybrid: every blank is optional. Prefill only what the lead knows
+		# (PIN = parcel ID; "construed under ___ law" = the property's state);
+		# price, financing terms, days, occupancy and the rest are per-deal and
+		# typed by the rep on the signing page. Signer dates fill themselves.
+		buyer_values = _clean({
+			"Seller Name(s)": sellers_joined,
+			"Property Address": addr,
+			"County": subject["county"],
+			"PIN": subject["apn"],
+			"Governing Law State": subject["state"],
 			"Signer Name": buyer_name,
 		})
 	elif want_subto:
