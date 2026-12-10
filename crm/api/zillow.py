@@ -795,8 +795,10 @@ def _clear_location_caches(lead):
 	"""Drop the geo + BatchData answers so a new address is looked up fresh."""
 	updates = {}
 	if frappe.db.has_column("CRM Lead", "property_lat"):
-		updates["property_lat"] = None
-		updates["property_lng"] = None
+		# 0, not None: Float columns are NOT NULL (None raised IntegrityError
+		# 1048 and broke "Rerun comps"); every reader treats 0 as "not located".
+		updates["property_lat"] = 0
+		updates["property_lng"] = 0
 	if frappe.db.has_column("CRM Lead", "batchdata_comps"):
 		updates["batchdata_comps"] = ""
 	if frappe.db.has_column("CRM Lead", "batchdata_comps_fetched_at"):
