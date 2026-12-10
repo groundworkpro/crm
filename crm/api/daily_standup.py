@@ -49,6 +49,8 @@ import frappe
 import requests
 from frappe.utils import get_datetime, getdate, now_datetime
 
+from crm.api.agents import agent_card, is_tier_1
+
 # ── cadence ────────────────────────────────────────────────────────────────────
 
 #: statuses that used to be the whole chase set. Kept as a fallback if CRM Lead
@@ -313,6 +315,13 @@ def _live_lead_filter() -> str:
 	return ""
 
 
+def _agent_columns() -> str:
+	"""`is_agent` / `agent_tier` for the chase rows, where the fields exist."""
+	if frappe.db.has_column("CRM Lead", "is_agent"):
+		return ", l.is_agent, l.agent_tier"
+	return ""
+
+
 def _tracked_statuses():
 	"""Every live status — not just New / Called No Answer / Follow Up.
 
@@ -344,7 +353,7 @@ def _fetch_chase_rows(today):
 	rows = frappe.db.sql(
 		f"""
 		select l.name, l.lead_name, l.status, l.creation, l.property_address,
-		       l.lead_owner, l.mobile_no
+		       l.lead_owner, l.mobile_no{_agent_columns()}
 		from `tabCRM Lead` l
 		where l.status in %(statuses)s
 		  and (l.converted is null or l.converted != 1)
@@ -354,6 +363,10 @@ def _fetch_chase_rows(today):
 		as_dict=True,
 	)
 	rows = [r for r in rows if (r.lead_name or "").strip().lower() not in EXCLUDE_LEAD_NAMES]
+	# Real-estate agents (Knock's agent outreach) are the AI's to keep in touch
+	# with: only one who sent a house (Tier 1) is the owner's work today, and
+	# the others stay out of the standup's seller counts too. See crm/api/agents.py.
+	rows = [r for r in rows if not getattr(r, "is_agent", None) or is_tier_1(getattr(r, "agent_tier", None))]
 	if not rows:
 		return []
 
@@ -610,6 +623,12 @@ def _classify(row, today):
 	if reply and row.status not in POST_CONTRACT_STATUSES:
 		return ("task", 1, True, f"Replied by text: \u201c{reply}\u201d \u00b7 {last_contact_label(row, today)}")
 
+	# A real-estate agent: on the board only while they've sent a house that
+	# Exe hasn't reviewed (Tier 1), however far out anything else is booked.
+	# Otherwise Knock's AI keeps in touch: no "no next step" nudge.
+	if getattr(row, "is_agent", None):
+		return agent_card(getattr(row, "agent_tier", None), last_contact_label(row, today))
+
 	# scheduled after today -> not today's problem
 	if row.next_future_due:
 		return ("scheduled", 0, False,
@@ -716,11 +735,12 @@ def followup_reopens(cards, tasks, now):
 
 
 #: display order — never-called first, then explicit due tasks, then cadence.
-_PHASE_RANK = {"closer": 0, "never": 1, "task": 2, "nudge": 3, "week1": 4, "weekly": 5, "monthly": 6}
+_PHASE_RANK = {"closer": 0, "never": 1, "task": 2, "agent": 2, "nudge": 3, "week1": 4, "weekly": 5, "monthly": 6}
 
 _PHASE_LABEL = {
 	"closer": "Deal in flight — no follow-up scheduled",
 	"nudge": "No next step — book one",
+	"agent": "Agent sent a house — review it",
 	"never": "Never called",
 	"week1": "Week 1 — 2 calls/day",
 	"weekly": "Weekly sweep",

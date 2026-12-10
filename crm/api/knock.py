@@ -32,6 +32,9 @@ from zoneinfo import ZoneInfo
 
 import frappe
 
+from crm.api import agents
+from crm.api.agents import TIERS
+
 MESSAGE = "Quo Message"
 
 
@@ -76,6 +79,10 @@ class Thread:
 	knock_url: str = ""
 	line: str = ""
 	handoff: Handoff | None = None
+	# A real-estate agent (Knock's agent outreach) and their tier label, one of
+	# crm.api.agents.TIERS or "" (none yet). See crm/api/agents.py.
+	is_agent: bool = False
+	agent_tier: str = ""
 
 
 def stable_name(kind, thread, message=""):
@@ -149,9 +156,26 @@ def parse_payload(payload):
 		if not isinstance(why, str):
 			raise ValueError("handoff why must be text")
 		handoff = Handoff(at, call_at, why.strip()[:2000])
+	is_agent, agent_tier = flag(p, "is_agent"), string("agent_tier")
+	if agent_tier and (not is_agent or agent_tier not in TIERS):
+		raise ValueError("agent_tier must be an agent's tier: " + ", ".join(TIERS))
 	return Thread(id, revision, phone, owner, string("crm_id"), string("first_name"), string("last_name"),
 		string("address"), string("city"), string("state"), string("zip"), tuple(texts),
-		create, knock_url, line, handoff)
+		create, knock_url, line, handoff, is_agent, agent_tier)
+
+
+def agent_changes(thread, doc, has_fields):
+	"""{field: value} to write on the lead for Knock's agent facts. Pure.
+	Knock only ever marks a lead an agent (never un-marks one), and a blank
+	tier leaves the CRM's alone."""
+	if not has_fields or not thread.is_agent:
+		return {}
+	out = {}
+	if not doc.get("is_agent"):
+		out["is_agent"] = 1
+	if thread.agent_tier and doc.get("agent_tier") != thread.agent_tier:
+		out["agent_tier"] = thread.agent_tier
+	return out
 
 
 def handoff_task(thread, lead, owner, tz, now):
@@ -293,6 +317,18 @@ def sync(payload):
 			if thread.owner and doc.lead_owner != thread.owner:
 				doc.lead_owner = thread.owner
 				doc.save()  # never _assign, statuses, unrelated notes or property facts
+			agent = agent_changes(thread, doc, agents.has_fields())
+			if agent:
+				# db_set: no save hooks, so it isn't echoed back to Knock
+				# (agents.on_lead_update) and nothing else on the lead moves.
+				for field, value in agent.items():
+					doc.db_set(field, value, update_modified=False)
+				if "is_agent" in agent:
+					from crm.api.sequence_status import AGENT_REASON, pause_all
+
+					pause_all(doc.name, AGENT_REASON)
+				if agent.get("agent_tier") and not agents.is_tier_1(agent["agent_tier"]):
+					agents.close_handoff_tasks(doc.name)
 			senders = {t.sender_email for t in thread.texts if t.sender_email}
 			enabled = {u for u in senders if frappe.db.get_value("User", u, "enabled")}
 			booked = _take_handoff(thread, doc, meta, tz)
@@ -323,7 +359,7 @@ def sync(payload):
 			else:
 				frappe.get_doc({"doctype": "Comment", "comment_type": "Info", "reference_doctype": "CRM Lead", "reference_name": doc.name, "content": meta}).insert(ignore_permissions=True, set_name=anchor_name)
 			frappe.db.commit()
-			if booked:
+			if booked or agent:
 				# A task insert doesn't refresh the Today board by itself; this adds
 				# the card now instead of at the next five-minute pass.
 				from crm.api.today_board import enqueue_today_sync
@@ -393,7 +429,7 @@ def _who(user, names):
 	return names.get(user or "") or "A teammate"
 
 
-def worked_reasons(asks, leads, tasks, texts, calls, names):
+def worked_reasons(asks, leads, tasks, texts, calls, names, handed_back=frozenset()):
 	"""Why each asked number is being worked, by ask key; absent = not worked.
 
 	`leads`: (lead name, its seller digits) pairs. `tasks`: open tasks with
@@ -401,6 +437,9 @@ def worked_reasons(asks, leads, tasks, texts, calls, names):
 	already limited to human activity in the window, with `digits` (the
 	seller's number) and reference_docname, user, at. `names`: email -> name.
 	An open task wins; else the newest text or call says who and when.
+	`handed_back`: agent leads Exe put in Tier 2 / 3 — giving the agent back
+	to the AI's check-ins is the whole point, so his own recent call or text
+	doesn't hold them (an open task still does).
 	"""
 	by_digits = {}
 	for name, digits in leads:
@@ -423,6 +462,8 @@ def worked_reasons(asks, leads, tasks, texts, calls, names):
 				f"open task “{task.get('title') or 'Task'}” for {_who(task.get('assigned_to'), names)}"
 				+ (f", due {due}" if due else "")
 			)
+			continue
+		if mine and mine <= set(handed_back):
 			continue
 		for kind, r in activity:
 			if (ask.digits and r.get("digits") == ask.digits) or r.get("reference_docname") in mine:
@@ -468,7 +509,14 @@ def worked(payload):
 			fields=["name", "first_name", "full_name"],
 		)
 	}
-	return {"worked": worked_reasons(asks, leads, tasks, texts, calls, names), "days": days}
+	handed = set()
+	if agents.has_fields():
+		handed = set(frappe.get_all(
+			"CRM Lead",
+			filters={"name": ["in", lead_names], "is_agent": 1, "agent_tier": ["in", [agents.TIER_2, agents.TIER_3]]},
+			pluck="name",
+		))
+	return {"worked": worked_reasons(asks, leads, tasks, texts, calls, names, handed), "days": days}
 
 
 def _leads_by_digits(digits):

@@ -102,8 +102,24 @@ def pause_all(lead, reason) -> list:
 	return paused
 
 
+AGENT_REASON = "lead is a real-estate agent: Knock's AI keeps in touch, not seller sequences"
+
+
+def _is_agent(lead) -> bool:
+	try:
+		if not frappe.db.has_column("CRM Lead", "is_agent"):
+			return False
+		return bool(frappe.db.get_value("CRM Lead", lead, "is_agent"))
+	except Exception:
+		return False
+
+
 def on_lead_update(doc, method=None):
-	"""CRM Lead on_update: a status move out of a sequence's set pauses it."""
+	"""CRM Lead on_update: a status move out of a sequence's set pauses it.
+	An agent lead (crm/api/agents.py) is in no seller sequence at all."""
+	if getattr(doc, "is_agent", None):
+		pause_all(doc.name, AGENT_REASON)
+		return
 	try:
 		if not doc.has_value_changed("status"):
 			return
@@ -118,8 +134,13 @@ def on_lead_update(doc, method=None):
 
 def check_before_step(enr) -> bool:
 	"""Drainer guard: True if the enrollment may run its next step. Pauses it
-	(and returns False) when the lead's current status is outside the set."""
+	(and returns False) when the lead's current status is outside the set,
+	or the lead is a real-estate agent (auto-enroll may still have enrolled it)."""
 	try:
+		if _is_agent(enr.lead):
+			_pause(enr.name, AGENT_REASON)
+			frappe.db.commit()
+			return False
 		allowed = allowed_statuses(enr.sequence)
 		if allowed is None:
 			return True

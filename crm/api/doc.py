@@ -396,6 +396,13 @@ def get_data(
 
 	apply_import_visibility(doctype, filters)
 
+	# Real-estate agents (Knock's agent outreach) live in their own Agents
+	# views, not the team's seller pipeline. Same opt-out: a view filtering on
+	# an agent field sees them. See crm/api/agents.py.
+	from crm.api.agents import apply_agent_visibility
+
+	apply_agent_visibility(doctype, filters)
+
 	# Must run AFTER apply_import_visibility, which opts a query out of the
 	# parked-lead exclusion by looking for an `import_lists` key that this
 	# rewrites away.

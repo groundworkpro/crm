@@ -34,6 +34,10 @@ def live(query, Lead):
 	NULL is treated as visible — an older lead predating the custom field is not
 	a parked one.
 	"""
+	from crm.api.agents import not_agent
+
+	# Agents (Knock's agent outreach) aren't sellers: not in the seller numbers.
+	query = not_agent(query, Lead)
 	if not frappe.db.has_column("CRM Lead", "import_hidden"):
 		return query
 	return query.where(Lead.import_hidden.isnull() | (Lead.import_hidden != 1))

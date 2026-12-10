@@ -384,6 +384,10 @@ doc_events = {
 			# .lead_statuses) → its Active enrollments are Paused, not Stopped, so
 			# a mis-click can be resumed. See crm/api/sequence_status.py.
 			"crm.api.sequence_status.on_lead_update",
+			# An agent's tier changed in the CRM → close Knock's handoff calls once
+			# the house is reviewed and tell Knock (it books the AI's next
+			# check-in). See crm/api/agents.py.
+			"crm.api.agents.on_lead_update",
 			# lead newly linked to an InvestorLift property → tag its Quo
 			# contact with the property address ("Property" multi-select)
 			"crm.api.quo_contacts.on_lead_update",

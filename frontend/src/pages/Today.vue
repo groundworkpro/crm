@@ -711,6 +711,13 @@ const PHASE = {
     badgeClass: '!bg-purple-100 !text-purple-700',
     defaultOrder: 1,
   },
+  // a real-estate agent sent a house (Agent tier 1) — until Exe reviews it
+  agent: {
+    label: 'Agent · Tier 1',
+    theme: 'gray',
+    badgeClass: '!bg-teal-100 !text-teal-700',
+    defaultOrder: 1,
+  },
   // live lead, no sequence driving it, no dated next step — daily until booked
   nudge: { label: 'No next step', theme: 'orange', defaultOrder: 2 },
   never: { label: 'Never called', theme: 'red', defaultOrder: 3 },
@@ -719,7 +726,7 @@ const PHASE = {
   weekly: { label: 'Weekly', theme: 'blue', defaultOrder: 5 },
   monthly: { label: 'Monthly', theme: 'gray', defaultOrder: 6 },
 }
-const DEFAULT_PRIORITY_ORDER = ['task', 'closer', 'nudge']
+const DEFAULT_PRIORITY_ORDER = ['task', 'agent', 'closer', 'nudge']
 
 const board = createResource({
   url: 'crm.api.today_board.get_today_board',
