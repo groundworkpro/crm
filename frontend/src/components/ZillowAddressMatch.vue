@@ -134,8 +134,13 @@ watch(
   },
 )
 
+// Punctuation is not a different address: the Today list passes
+// "…, NY 14075" while Zillow's queried address is "…, NY, 14075", which made
+// a matched lead read as "dirty" and show the amber "doesn't recognize" banner
+// (CRM-LEAD-2026-02281, 2026-12-10).
 function norm(s) {
   return String(s || '')
+    .replace(/[,.#]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
     .toLowerCase()
