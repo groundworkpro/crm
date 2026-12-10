@@ -711,7 +711,7 @@ const PHASE = {
     badgeClass: '!bg-purple-100 !text-purple-700',
     defaultOrder: 1,
   },
-  // a real-estate agent sent a house (Agent tier 1) — until Exe reviews it
+  // a Tier 1 real-estate agent (working a deal with us), weekly
   agent: {
     label: 'Agent · Tier 1',
     theme: 'gray',

@@ -32,7 +32,7 @@ class Visibility(unittest.TestCase):
 		self.assertEqual(f, {"status": "New", "is_agent": ["!=", 1]})
 
 	def test_agents_view_opts_out(self):
-		for f in ({"is_agent": 1}, {"agent_tier": "Tier 1 · Sent a house"}):
+		for f in ({"is_agent": 1}, {"agent_tier": agents.TIER_1}):
 			before = dict(f)
 			agents.apply_agent_visibility("CRM Lead", f)
 			self.assertEqual(f, before)
@@ -56,11 +56,18 @@ def row(**kw):
 class TodayCard(unittest.TestCase):
 	today = date(2026, 12, 10)
 
-	def test_tier_1_is_due_even_with_a_later_task(self):
-		phase, need, due, reason = daily_standup._classify(
-			row(agent_tier=agents.TIER_1, next_future_due="2026-12-20"), self.today)
-		self.assertEqual((phase, need, due), ("agent", 1, True))
-		self.assertTrue(reason.startswith("Agent · sent a house"))
+	def test_tier_1_is_due_weekly_even_with_a_later_task(self):
+		for last in (None, "2026-12-03", "2026-11-01"):
+			phase, need, due, reason = daily_standup._classify(
+				row(agent_tier=agents.TIER_1, next_future_due="2026-12-20", last_contact=last), self.today)
+			self.assertEqual((phase, need, due), ("agent", 1, True), last)
+			self.assertTrue(reason.startswith("Agent · Tier 1"))
+		phase, _, due, _ = daily_standup._classify(row(agent_tier=agents.TIER_1, last_contact="2026-12-04"), self.today)
+		self.assertEqual((phase, due), ("agent_quiet", False))
+
+	def test_old_labels_from_knock_are_renamed(self):
+		t = thread(is_agent=True, agent_tier="Tier 3 · Keep in touch")
+		self.assertEqual(t.agent_tier, agents.TIER_3)
 
 	def test_other_tiers_get_no_card_and_no_nudge(self):
 		for tier in (None, "", agents.TIER_2, agents.TIER_3, agents.NOT_INTERESTED):

@@ -129,8 +129,8 @@ def skip_for_sequence(lead, outcome=SEQUENCE_SKIP_OUTCOME, day=None, note=SEQUEN
 #: in the Priority modal; cards that still carry them sort after these two.
 #: `nudge` = a live lead no sequence is driving, with no dated next step —
 #: daily until one is booked, with "N days since last contact" on the card.
-#: `agent` = a real-estate agent who sent a house (Agent tier 1, Exe
-#: 2026-12-10): on the board until it's reviewed. See crm/api/agents.py.
+#: `agent` = a Tier 1 real-estate agent (working a deal with us, Exe
+#: 2026-12-10): a card after a week without contact. See crm/api/agents.py.
 PRIORITY_ORDER = ("task", "agent", "closer", "nudge")
 PRIORITY_DEFAULT_KEY = "crm_today_priority_order"
 

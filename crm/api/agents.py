@@ -24,11 +24,26 @@ LEAD = "CRM Lead"
 AGENT = "is_agent"
 TIER = "agent_tier"
 
-TIER_1 = "Tier 1 · Sent a house"
-TIER_2 = "Tier 2 · Check back soon"
-TIER_3 = "Tier 3 · Keep in touch"
+# Matt Beard's No Fluff tiers (Exe, 2026-12-10, "Match Matt"):
+#   1  working a deal with us now, or has done one — manual, daily to weekly,
+#      stays Tier 1 for good
+#   2  sent an address that didn't work, or "check back in a couple of weeks"
+#      — the AI checks in every 2 to 3 weeks
+#   3  talked, nothing now, OK to follow up — the AI texts monthly
+TIER_1 = "Tier 1 · Working a deal"
+TIER_2 = "Tier 2 · Every 2–3 weeks"
+TIER_3 = "Tier 3 · Monthly"
 NOT_INTERESTED = "Not interested"
 TIERS = (TIER_1, TIER_2, TIER_3, NOT_INTERESTED)
+#: The first labels (live for an hour on 2026-12-10), still accepted from Knock.
+OLD_LABELS = {
+	"Tier 1 · Sent a house": TIER_1,
+	"Tier 2 · Check back soon": TIER_2,
+	"Tier 3 · Keep in touch": TIER_3,
+}
+#: Matt calls a Tier 1 agent "daily to weekly": a card once they've gone a
+#: week without contact (an active deal has its own task cards).
+TIER_1_EVERY_DAYS = 7
 #: Knock's short codes for each label (POST /api/leads/<id>/agent-tier).
 KNOCK_CODE = {TIER_1: "1", TIER_2: "2", TIER_3: "3", NOT_INTERESTED: "no"}
 
@@ -65,12 +80,15 @@ def not_agent(query, Lead):
 	return query.where(Lead.is_agent.isnull() | (Lead.is_agent != 1))
 
 
-def agent_card(tier, ago):
-	"""Today board verdict for an agent: (phase, calls, due, reason) or None
-	for no card. Only Tier 1 (sent a house) is Exe's work; everyone else is the
-	AI's to check in with, so no "no next step" nudge either."""
+def agent_card(tier, ago, days_since=None):
+	"""Today board verdict for an agent: (phase, calls, due, reason). Only
+	Tier 1 (working a deal with us) is Exe's own follow-up, at least weekly:
+	a card once `days_since` last contact (None = never) reaches a week.
+	Everyone else is the AI's to check in with, so no "no next step" nudge."""
 	if is_tier_1(tier):
-		return ("agent", 1, True, f"Agent · sent a house · {ago}")
+		if days_since is None or days_since >= TIER_1_EVERY_DAYS:
+			return ("agent", 1, True, f"Agent · Tier 1 · {ago}")
+		return ("agent_quiet", 0, False, f"Agent · Tier 1 · {ago}")
 	return ("agent_quiet", 0, False, f"Agent · {tier or 'no tier'}")
 
 
@@ -82,7 +100,7 @@ def is_handoff_title(title) -> bool:
 
 
 def close_handoff_tasks(lead) -> int:
-	"""The house was reviewed (tier left 1): Knock's open handoff calls on the
+	"""Exe moved the agent out of Tier 1 (a house that didn't work): Knock's open handoff calls on the
 	agent are done. Left open they'd keep the agent on Today and, through
 	crm.api.knock.worked, stop the AI's check-ins."""
 	n = 0

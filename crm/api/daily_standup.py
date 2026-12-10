@@ -364,7 +364,7 @@ def _fetch_chase_rows(today):
 	)
 	rows = [r for r in rows if (r.lead_name or "").strip().lower() not in EXCLUDE_LEAD_NAMES]
 	# Real-estate agents (Knock's agent outreach) are the AI's to keep in touch
-	# with: only one who sent a house (Tier 1) is the owner's work today, and
+	# with: only one working a deal with us (Tier 1) is the owner's work, and
 	# the others stay out of the standup's seller counts too. See crm/api/agents.py.
 	rows = [r for r in rows if not getattr(r, "is_agent", None) or is_tier_1(getattr(r, "agent_tier", None))]
 	if not rows:
@@ -623,11 +623,13 @@ def _classify(row, today):
 	if reply and row.status not in POST_CONTRACT_STATUSES:
 		return ("task", 1, True, f"Replied by text: \u201c{reply}\u201d \u00b7 {last_contact_label(row, today)}")
 
-	# A real-estate agent: on the board only while they've sent a house that
-	# Exe hasn't reviewed (Tier 1), however far out anything else is booked.
-	# Otherwise Knock's AI keeps in touch: no "no next step" nudge.
+	# A real-estate agent: Tier 1 (working a deal with us) is the owner's own
+	# weekly follow-up, however far out anything else is booked. Otherwise
+	# Knock's AI keeps in touch: no "no next step" nudge.
 	if getattr(row, "is_agent", None):
-		return agent_card(getattr(row, "agent_tier", None), last_contact_label(row, today))
+		last = getattr(row, "last_contact", None) or getattr(row, "last_call", None)
+		days = (getdate(today) - getdate(last)).days if last else None
+		return agent_card(getattr(row, "agent_tier", None), last_contact_label(row, today), days)
 
 	# scheduled after today -> not today's problem
 	if row.next_future_due:
@@ -740,7 +742,7 @@ _PHASE_RANK = {"closer": 0, "never": 1, "task": 2, "agent": 2, "nudge": 3, "week
 _PHASE_LABEL = {
 	"closer": "Deal in flight — no follow-up scheduled",
 	"nudge": "No next step — book one",
-	"agent": "Agent sent a house — review it",
+	"agent": "Tier 1 agent — a week since you talked",
 	"never": "Never called",
 	"week1": "Week 1 — 2 calls/day",
 	"weekly": "Weekly sweep",

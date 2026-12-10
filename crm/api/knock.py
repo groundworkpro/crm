@@ -157,6 +157,7 @@ def parse_payload(payload):
 			raise ValueError("handoff why must be text")
 		handoff = Handoff(at, call_at, why.strip()[:2000])
 	is_agent, agent_tier = flag(p, "is_agent"), string("agent_tier")
+	agent_tier = agents.OLD_LABELS.get(agent_tier, agent_tier)
 	if agent_tier and (not is_agent or agent_tier not in TIERS):
 		raise ValueError("agent_tier must be an agent's tier: " + ", ".join(TIERS))
 	return Thread(id, revision, phone, owner, string("crm_id"), string("first_name"), string("last_name"),
