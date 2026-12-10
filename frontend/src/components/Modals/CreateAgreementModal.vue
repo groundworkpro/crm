@@ -35,10 +35,26 @@
             { label: __('SubTo (buyer takes over the existing mortgage)'), value: 'subto' },
             { label: __('SubTo Hybrid (existing loan + seller financing)'), value: 'subto_hybrid' },
             { label: __('Amendment (price / closing date / other)'), value: 'amendment' },
+            { label: __('Amendment (write your own wording)'), value: 'amendment_custom' },
             { label: __('Cancellation / release of earnest money'), value: 'cancellation' },
             { label: __('Unilateral termination (no earnest money)'), value: 'termination' },
           ]"
         />
+
+        <!-- Custom Amendment (Dennis, 2026-12-10): the rep writes what the
+             amendment says; it fills the agreement's one free-text box. -->
+        <div v-if="isCustomAmendment" class="flex flex-col gap-1">
+          <FormControl
+            type="textarea"
+            :label="__('What the amendment says')"
+            v-model="amendmentText"
+            :rows="5"
+            :placeholder="__('Buyer and Seller hereby mutually agree to…')"
+          />
+          <div class="text-xs text-ink-gray-5">
+            {{ __('You can still edit it on the signing page before you sign.') }}
+          </div>
+        </div>
 
         <!-- Seller names start as the owners on the latest tax pull (Dennis,
              2026-12-08), else the lead's name; the rep can edit them. -->
@@ -223,6 +239,7 @@ const taxOwnerNames = ref([])
 const sellersLoading = ref(false)
 const seller2Name = ref('')
 const seller2Email = ref('')
+const amendmentText = ref('')
 const loading = ref(false)
 const error = ref(null)
 const result = ref(null)
@@ -315,6 +332,7 @@ watch(property, () => {
 
 const leadHasEmail = computed(() => !!props.referenceDoc?.email)
 const isTermination = computed(() => template.value === 'termination')
+const isCustomAmendment = computed(() => template.value === 'amendment_custom')
 
 // Reset to a clean form each time the modal opens.
 watch(show, (open) => {
@@ -329,6 +347,7 @@ watch(show, (open) => {
   seller1Name.value = ''
   seller2Name.value = ''
   seller2Email.value = ''
+  amendmentText.value = ''
   sellerSource.value = ''
   taxOwnerNames.value = []
   property.value = 'lead'
@@ -386,6 +405,7 @@ async function createDraft() {
       seller2_email: seller2Email.value,
       buyer: props.buyer || undefined,
       property: property.value !== 'lead' ? property.value : undefined,
+      amendment_text: isCustomAmendment.value ? amendmentText.value.trim() || undefined : undefined,
     })
     toast.success(__('Agreement draft created'))
     props.options.afterCreate?.()

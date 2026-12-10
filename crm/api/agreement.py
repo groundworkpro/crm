@@ -357,6 +357,7 @@ def _resolve_template_ids(
 	want_subto: bool = False,
 	want_resale: bool = False,
 	want_subto_hybrid: bool = False,
+	want_custom_amendment: bool = False,
 ):
 	"""Resolve the template id(s) for this deal; newest id wins per match.
 
@@ -364,11 +365,18 @@ def _resolve_template_ids(
 	  Purchase Agreement - One Seller / - Two Sellers   (Buyer + Seller(s))
 	  AIF - One Seller / - Two Sellers                  (Seller(s) only)
 	  Amendment - One Seller / - Two Sellers            (Buyer + Seller(s))
+	  Custom Amendment - One Seller / - Two Sellers     (Buyer + Seller(s))
 	  Cancellation - One Seller / - Two Sellers         (Buyer + Seller(s))
 	  Unilateral Termination - No EMD                    (Buyer only)
 	  SubTo Purchase Agreement - One Seller / - Two Sellers (Buyer + Seller(s))
 	  Resale Purchase Agreement - One Seller / - Two Sellers (Buyer + Seller(s))
 	  SubTo Hybrid Purchase Agreement - One Seller / - Two Sellers (Buyer + Seller(s))
+
+	Custom Amendment (2026-12-10, Dennis) is the Amendment with the checkbox
+	lines replaced by one free-text box, "Amendment Terms", that says whatever
+	the rep writes. Built by frappe-crm-deploy/agreements/custom-amendment.
+	Its name does not start with "Amendment", so the Amendment match never
+	picks it.
 
 	SubTo Hybrid (2026-12-09, Dennis) is his subject-to + seller-financing
 	"Offer to Purchase and Contract": every blank is an optional Buyer field,
@@ -447,6 +455,12 @@ def _resolve_template_ids(
 		if not resale:
 			frappe.throw(_("No matching DocuSeal Resale Purchase Agreement template was found."))
 		return [resale["id"]], resale["name"]
+
+	if want_custom_amendment:
+		camd = _best(lambda n: n.startswith("Custom Amendment") and (("Two" in n) == want_two))
+		if not camd:
+			frappe.throw(_("No matching DocuSeal Custom Amendment template was found."))
+		return [camd["id"]], camd["name"]
 
 	if want_amendment:
 		amd = _best(lambda n: n.startswith("Amendment") and (("Two" in n) == want_two))
@@ -553,6 +567,7 @@ def create_docuseal_agreement(
 	buyer: str = None,
 	property: str = None,
 	seller1_name: str = None,
+	amendment_text: str = None,
 ):
 	"""Create a DocuSeal submission for a lead; return self-serve signing links.
 
@@ -563,6 +578,7 @@ def create_docuseal_agreement(
 	The logged-in sales user is the Buyer/company representative (signs first,
 	fields stay editable). Seller 1 is the lead and Seller 2 is collected for
 	two-seller deals; unilateral termination notices have no seller signer.
+	`amendment_text` (Custom Amendment only) prefills its free-text box.
 	`buyer` (optional) links the agreement to a CRM Buyer — set when the draft
 	is created from a buyer page, so it shows on that buyer's Agreements card.
 	"""
@@ -577,6 +593,7 @@ def create_docuseal_agreement(
 	propdoc = _linked_property(lead, property) if (property or "").strip() else None
 	template_key = str(template).strip().lower()
 	want_amendment = template_key == "amendment"
+	want_custom_amendment = template_key in ("amendment_custom", "custom_amendment")
 	want_cancellation = template_key in ("cancellation", "cancel")
 	want_termination = template_key in ("termination", "unilateral_termination", "termination_no_emd")
 	want_aif = template_key in ("novation", "aif")
@@ -608,7 +625,7 @@ def create_docuseal_agreement(
 
 	template_ids, template_title = _resolve_template_ids(
 		want_aif, want_two, want_amendment, want_cancellation, want_termination, want_subto,
-		want_resale, want_subto_hybrid,
+		want_resale, want_subto_hybrid, want_custom_amendment,
 	)
 
 	subject = _subject_facts(leaddoc, propdoc)
@@ -672,6 +689,17 @@ def create_docuseal_agreement(
 			# Paragraph 22.B (2026-10-30, Dennis): optional free-text box for extra
 			# provisions; "None." unless the rep replaces it on the signing page.
 			"Additional Provisions": "None.",
+		})
+	elif want_custom_amendment:
+		# Custom Amendment (Dennis, 2026-12-10): the rep writes the amendment.
+		# The box is required on the template, so an empty one is typed on the
+		# signing page. No price/closing prefill: the wording is the rep's.
+		buyer_values = _clean({
+			"Seller Name(s)": sellers_joined,
+			"Property Address": addr,
+			"Signer Name": buyer_name,
+			"Binding Agreement Date": _binding_agreement_date(lead, propdoc.name if propdoc is not None else ""),
+			"Amendment Terms": (amendment_text or "").strip(),
 		})
 	elif want_amendment or want_cancellation:
 		buyer_values = _clean({
