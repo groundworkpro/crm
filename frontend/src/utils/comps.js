@@ -152,6 +152,25 @@ export const COMP_CONDITION_TYPES = [
   'Teardown',
 ]
 
+/**
+ * Which value a picked comp feeds in the calculator by default, from its
+ * condition tag. Same map as COMP_ROLE_BY_TYPE in crm/api/comps.py. Untagged
+ * comps feed both, so a lead with no tags averages as it always did; a rep's
+ * per-comp override (`comp_role`) wins over the tag.
+ */
+export const COMP_ROLE_BY_TYPE = {
+  'New Build': 'arv',
+  'Fix and Flip': 'arv',
+  'Move-in Ready': 'arv',
+  Remodel: 'asis',
+  'Full Gut': 'asis',
+  Teardown: 'asis',
+}
+
+export function compRoleDefault(c) {
+  return COMP_ROLE_BY_TYPE[c?.comp_type] || 'both'
+}
+
 export function propertyTypeKind(type) {
   const t = String(type || '').toLowerCase()
   if (!t) return null

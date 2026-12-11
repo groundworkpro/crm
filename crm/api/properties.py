@@ -75,8 +75,12 @@ def _offers(doc) -> list:
 
 def latest_offer(doc):
 	"""The most recent saved calc's payload (the calculator's `seed`), or None."""
-	offers = _offers(doc)
-	return (offers[0].get("offer") or None) if offers else None
+	# A "Save values" entry (comp_values.save_values) has no scenarios to seed.
+	for o in _offers(doc):
+		offer = o.get("offer") or None
+		if offer and offer.get("kind") != "values":
+			return offer
+	return None
 
 
 def record_offer(name: str, payload: dict, html: str) -> None:
@@ -300,6 +304,9 @@ def _offer_summary(offer: dict) -> dict:
 	"""Kind + headline number for the list page."""
 	if not isinstance(offer, dict):
 		return {}
+	if offer.get("kind") == "values":
+		# "Save values": an ARV / as-is pair, no offer.
+		return {"kind": "values", "offer": None, "arv": offer.get("arv") or offer.get("as_is")}
 	scenes = offer.get("scenarios") or []
 	first = scenes[0] if scenes else {}
 	return {

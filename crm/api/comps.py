@@ -1336,6 +1336,70 @@ def set_comp_type(lead, comp, comp_type=None):
 	return {"ok": True, "comp": comp, "comp_type": ct or None}
 
 
+#: Which value a picked comp feeds in the offer calculator: the after-repair
+#: value (a flip, a new build), the as-is value (a gut job), or both. Dennis,
+#: 2026-12-11: a flip and a full gut were averaged together. The condition tag
+#: decides by default (COMP_ROLE_BY_TYPE, untagged = both, which is the old single
+#: average); this field holds only a rep's override, team-wide like the tags.
+ROLES_FIELD = "comps_roles"
+COMP_ROLES = ("arv", "asis", "both")
+COMP_ROLE_BY_TYPE = {
+	"New Build": "arv",
+	"Fix and Flip": "arv",
+	"Move-in Ready": "arv",
+	"Remodel": "asis",
+	"Full Gut": "asis",
+	"Teardown": "asis",
+}
+
+
+def _roles_supported(dt="CRM Lead") -> bool:
+	"""False until `comp_values.ensure_fields` adds `comps_roles`; the tag decides alone."""
+	return frappe.db.has_column(dt, ROLES_FIELD)
+
+
+def _load_roles(doc) -> dict:
+	"""comp docname -> 'arv' | 'asis' | 'both' (overrides only)."""
+	if not _roles_supported(doc.doctype):
+		return {}
+	raw = doc.get(ROLES_FIELD)
+	if not raw:
+		return {}
+	try:
+		val = json.loads(raw)
+	except Exception:
+		return {}
+	if not isinstance(val, dict):
+		return {}
+	return {str(k): str(v) for k, v in val.items() if str(v) in COMP_ROLES}
+
+
+@frappe.whitelist()
+def set_comp_role(lead, comp, role=None):
+	"""Set which value a picked comp feeds (arv / asis / both), or clear the
+	override so its condition tag decides again."""
+	_guard()
+	dt = subject_doctype(lead)
+	if not frappe.db.exists(dt, lead):
+		frappe.throw(_("Lead {0} does not exist.").format(lead), frappe.DoesNotExistError)
+	if not _roles_supported(dt):
+		return {"ok": False, "error": "comps_roles field is missing"}
+
+	r = (role or "").strip().lower()
+	if r and r not in COMP_ROLES:
+		frappe.throw(_("Unknown comp role {0}").format(role))
+
+	doc = _load_subject(lead)
+	roles = _load_roles(doc)
+	comp = str(comp)
+	if r:
+		roles[comp] = r
+	else:
+		roles.pop(comp, None)
+	frappe.db.set_value(dt, lead, ROLES_FIELD, json.dumps(roles, sort_keys=True), update_modified=False)
+	return {"ok": True, "comp": comp, "comp_role": r or None}
+
+
 def _load_list(doc, field):
 	raw = doc.get(field)
 	if not raw:
@@ -2923,6 +2987,10 @@ def get_lead_comps(
 	base["types_supported"] = _types_supported(doc.doctype)
 	for row in out:
 		row["comp_type"] = comp_types.get(row["name"])
+	comp_roles = {} if override is not None else _load_roles(doc)
+	base["roles_supported"] = override is None and _roles_supported(doc.doctype)
+	for row in out:
+		row["comp_role"] = comp_roles.get(row["name"])
 	# Manual comp sqft, same team-wide/practice rule as the tags. Before the
 	# filters so the sqft tiers and the calc's $/sf both see it.
 	comp_sqft = {} if override is not None else _load_comp_sqft(doc)

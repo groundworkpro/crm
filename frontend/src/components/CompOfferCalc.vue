@@ -84,6 +84,16 @@
         >
           {{ saving ? __('Saving…') : __('Save calcs') }}
         </button>
+        <button
+          v-if="valueRole && !practiceAttempt"
+          type="button"
+          class="save alt"
+          :disabled="!canSaveValues"
+          :title="saveValuesTitle"
+          @click="saveValues"
+        >
+          {{ savingValues ? __('Saving…') : __('Save values') }}
+        </button>
         <slot name="head-end" />
       </span>
     </div>
@@ -474,6 +484,23 @@
         </span>
         <span v-if="askGap" class="askgap">· {{ askGap }}</span>
       </div>
+      <div v-if="splitTables && valueRole && rolesSplit" class="roles">
+        <span
+          v-for="r in ['arv', 'asis']"
+          :key="r"
+          class="role-sum"
+          :class="{ on: valueRole === r && !roleFallback }"
+        >
+          <b>{{ r === 'arv' ? __('ARV comps') : __('As-is comps') }}</b>
+          {{ roleStats[r].n }}
+          <template v-if="roleStats[r].arv">
+            · {{ money(roleStats[r].psf) }}/sf → {{ money(roleStats[r].arv) }}
+          </template>
+        </span>
+        <span v-if="roleFallback" class="askgap">
+          · {{ __('No comp feeds {0}, so all of them are used', [valueRole === 'arv' ? __('ARV') : __('As-is')]) }}
+        </span>
+      </div>
       <!-- One table, a tbody per group, so the columns line up between Sold
            and Listed & pending without fixing any widths. -->
       <table class="tbl">
@@ -487,6 +514,9 @@
             <th class="n">{{ __('$/sf') }}</th>
             <th class="n">{{ __('On this') }}</th>
             <th>{{ __('Status') }}</th>
+            <th v-if="valueRole" :title="__('Which value this comp feeds. Its condition tag decides; pick to override.')">
+              {{ __('Feeds') }}
+            </th>
             <th />
           </tr>
           <tr v-if="subjectRow" class="subj">
@@ -498,14 +528,15 @@
             <td class="n">{{ subjectRow.psf }}</td>
             <td class="n">—</td>
             <td>{{ __('Subject') }}</td>
+            <td v-if="valueRole" />
             <td />
           </tr>
         </thead>
         <tbody v-for="t in tables" :key="t.key">
           <tr v-if="t.title" class="ttl">
-            <th colspan="9">{{ t.title }} <span class="cnt">· {{ t.rows.length }}</span></th>
+            <th :colspan="valueRole ? 10 : 9">{{ t.title }} <span class="cnt">· {{ t.rows.length }}</span></th>
           </tr>
-          <tr v-for="r in t.rows" :key="r.name">
+          <tr v-for="r in t.rows" :key="r.name" :class="{ off: r.off }">
             <td class="street" :title="r.address">
               <button type="button" @click="$emit('open', r.name)">{{ r.street }}</button>
             </td>
@@ -516,6 +547,17 @@
             <td class="n">{{ r.psf }}</td>
             <td class="n">{{ r.onThis }}</td>
             <td>{{ r.status }}</td>
+            <td v-if="valueRole" class="feeds">
+              <select
+                v-if="r.role"
+                :value="r.role"
+                :class="{ manual: r.role !== r.roleDefault }"
+                :title="r.role !== r.roleDefault ? __('Picked by hand (the tag says {0})', [ROLE_LABELS[r.roleDefault]]) : __('From the condition tag')"
+                @change="setRole(r.key, $event.target.value)"
+              >
+                <option v-for="(lab, key) in ROLE_LABELS" :key="key" :value="key">{{ lab }}</option>
+              </select>
+            </td>
             <td class="rm">
               <button
                 type="button"
@@ -530,7 +572,7 @@
             <td colspan="5">{{ __('Average $/sf') }}</td>
             <td class="n">{{ groups[t.key].psf ? money(groups[t.key].psf) : '—' }}</td>
             <td class="n">{{ groups[t.key].arv ? money(groups[t.key].arv) : '—' }}</td>
-            <td colspan="2">
+            <td :colspan="valueRole ? 3 : 2">
               <template v-if="splitTables && groups[t.key].arv">
                 <span v-if="arvSource === t.key" class="used">{{ __('Used') }}</span>
                 <button v-else type="button" class="use" @click="useArvFrom(t.key)">
@@ -595,7 +637,13 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { call, toast } from 'frappe-ui'
-import { compState, daysListed, isRentalComp, streetAddress } from '@/utils/comps'
+import {
+  compRoleDefault,
+  compState,
+  daysListed,
+  isRentalComp,
+  streetAddress,
+} from '@/utils/comps'
 
 function isRentalRow(c) {
   return isRentalComp(c)
@@ -622,6 +670,9 @@ const props = defineProps({
   sellerNote: { type: String, default: '' },
   // Auction.com properties open on the auction notebook (liens line).
   preferKind: { type: String, default: '' },
+  // The site stores per-comp ARV / As-is overrides (`comps_roles`). Off in
+  // practice and before the field exists; a pick then lasts for this view only.
+  canSetRoles: { type: Boolean, default: false },
 })
 
 // Matches OfferRail.vue's rail so the two surfaces cannot name the same
@@ -1314,8 +1365,70 @@ function psfStats(list) {
   const arv = sqft.value ? Math.round((psf * sqft.value) / 1000) * 1000 : 0
   return { n: ok.length, psf, arv }
 }
+// ARV vs as-is (Dennis, 2026-12-11): a flip and a full gut were averaged
+// together. Each comp feeds the ARV, the as-is value or both; its condition tag
+// decides (COMP_ROLE_BY_TYPE, untagged = both) and the rep can override per comp.
+// Cash, Auction and Rental price off the ARV; Novation, Wholetail and List it
+// off the as-is value. The tables and their averages show only the comps that
+// feed the value on screen; the others are listed, greyed, so nothing vanishes.
+const ROLE_LABELS = { arv: __('ARV'), asis: __('As-is'), both: __('Both') }
+const valueRole = computed(() => {
+  if (kind.value === 'rental') return null
+  return kind.value === 'novation' || kind.value === 'wholetail' || kind.value === 'list'
+    ? 'asis'
+    : 'arv'
+})
+// The map's copy is the fresh one: a tag set after the comp entered this
+// notebook still moves it.
+const liveComps = computed(() => new Map((props.comps || []).map((c) => [compKey(c), c])))
+const roleEdits = reactive({})
+function compRole(c) {
+  const key = compKey(c)
+  const live = liveComps.value.get(key) || c
+  const o = key in roleEdits ? roleEdits[key] : live.comp_role
+  return o || compRoleDefault(live)
+}
+function feeds(c, role) {
+  const r = compRole(c)
+  return r === 'both' || r === role
+}
+const roleSets = computed(() => ({
+  arv: tableComps.value.filter((c) => feeds(c, 'arv')),
+  asis: tableComps.value.filter((c) => feeds(c, 'asis')),
+}))
+// No comp feeds this value (e.g. every comp is a flip and the kind is
+// Novation): fall back to all of them rather than leave the value blank.
+const roleFallback = computed(
+  () => !!valueRole.value && !!tableComps.value.length && !roleSets.value[valueRole.value].length,
+)
+const valueComps = computed(() =>
+  !valueRole.value || roleFallback.value ? tableComps.value : roleSets.value[valueRole.value],
+)
+async function setRole(name, role) {
+  const c = tableComps.value.find((x) => compKey(x) === name)
+  if (!c) return
+  const live = liveComps.value.get(name) || c
+  // Picking what the tag already says clears the override, so a later tag
+  // change moves the comp again.
+  const value = role === compRoleDefault(live) ? '' : role
+  const before = name in roleEdits ? roleEdits[name] : live.comp_role || ''
+  roleEdits[name] = value
+  if (!props.canSetRoles) return
+  try {
+    const res = await call('crm.api.comps.set_comp_role', {
+      lead: props.lead,
+      comp: name,
+      role: value,
+    })
+    if (res?.ok === false) throw new Error(__('ARV / As-is picks are not set up on this site yet.'))
+  } catch (e) {
+    roleEdits[name] = before
+    toast.error(e.messages?.[0] || e.message || __('Could not save that pick.'))
+  }
+}
+
 const groups = computed(() => {
-  const all = tableComps.value
+  const all = valueComps.value
   return {
     all: psfStats(all),
     sold: psfStats(all.filter((c) => !isLiveRow(c))),
@@ -1347,6 +1460,21 @@ const askGap = computed(() => {
     : __('Listed & pending run {0}% below sold', [-pct])
 })
 const avgPsf = computed(() => groups.value[arvSource.value].psf)
+
+// Both values side by side, through the same Sold / Listed / All pick.
+function inSource(list) {
+  if (!splitTables.value || arvSource.value === 'all') return list
+  return list.filter((c) => (arvSource.value === 'live') === isLiveRow(c))
+}
+const roleStats = computed(() => ({
+  arv: psfStats(inSource(roleSets.value.arv)),
+  asis: psfStats(inSource(roleSets.value.asis)),
+}))
+// Only worth showing once a comp is set apart; with nothing tagged both
+// averages are the same number.
+const rolesSplit = computed(() =>
+  tableComps.value.some((c) => compRole(c) !== 'both'),
+)
 const suggestedArv = computed(() => {
   // Rental pins are monthly rent — never a MIR. Borrow cash ARV if they already
   // priced it; otherwise leave MIR blank.
@@ -1421,11 +1549,17 @@ const rows = computed(() =>
     const active = String(c.status || '').toLowerCase().startsWith('activ')
     // A picked live listing says how long it has sat: a house listed 9 days
     // and one listed 200 days are very different evidence for the same ask.
-    const dom = kind.value === 'rental' || isRentalRow(c) ? null : daysListed(c)
+    const rental = kind.value === 'rental' || isRentalRow(c)
+    const dom = rental ? null : daysListed(c)
     const domText = dom == null ? '' : ` · ${dom === 1 ? __('1 day') : __('{0} days', [dom])}`
+    const role = rental || !valueRole.value ? null : compRole(c)
     return {
       name: c.name,
       live: isLiveRow(c),
+      key: compKey(c),
+      role,
+      roleDefault: compRoleDefault(liveComps.value.get(compKey(c)) || c),
+      off: !!role && !roleFallback.value && role !== 'both' && role !== valueRole.value,
       address: c.address || '',
       street: streetAddress(c.address) || c.address || '—',
       date: fmtDate(c.removed_date || c.listed_date),
@@ -1736,6 +1870,76 @@ async function save() {
     return false
   } finally {
     saving.value = false
+  }
+}
+
+/**
+ * "Save values": the ARV and the as-is value off the comps, without the offer
+ * math (Dennis, 2026-12-11). The value on screen is saved for its own role (the
+ * rep may have typed over the average); the other value is its comp average,
+ * and only when some comp feeds it alone — untagged, the two would just be the
+ * same number twice.
+ */
+const savingValues = ref(false)
+const valuesToSave = computed(() => {
+  const out = { arv: 0, as_is: 0 }
+  if (!valueRole.value) return out
+  const onScreen = Math.round(Number(S()[0].arv) || 0)
+  const other = valueRole.value === 'arv' ? 'asis' : 'arv'
+  const key = (r) => (r === 'arv' ? 'arv' : 'as_is')
+  out[key(valueRole.value)] = onScreen
+  if (tableComps.value.some((c) => compRole(c) === other)) {
+    out[key(other)] = roleStats.value[other].arv || 0
+  }
+  return out
+})
+const canSaveValues = computed(
+  () =>
+    !props.practiceAttempt &&
+    !!valueRole.value &&
+    !savingValues.value &&
+    (valuesToSave.value.arv > 0 || valuesToSave.value.as_is > 0),
+)
+const saveValuesTitle = computed(() => {
+  const v = valuesToSave.value
+  const bits = []
+  if (v.arv) bits.push(__('ARV {0}', [money(v.arv)]))
+  if (v.as_is) bits.push(__('As-is {0}', [money(v.as_is)]))
+  return bits.length
+    ? __('Save {0} to the lead, with the comps behind it — no offer calc', [bits.join(' · ')])
+    : __('Fill in a value first')
+})
+async function saveValues() {
+  if (!canSaveValues.value) return false
+  savingValues.value = true
+  const v = valuesToSave.value
+  try {
+    await call('crm.api.comp_values.save_values', {
+      lead: props.lead,
+      arv: v.arv || null,
+      as_is: v.as_is || null,
+      comps: JSON.stringify(
+        tableComps.value.map((c) => ({
+          address: c.address,
+          price: c.price,
+          square_footage: c.square_footage,
+          status: c.status,
+          role: compRole(c),
+        })),
+      ),
+      notes: notes.value,
+    })
+    const bits = []
+    if (v.arv) bits.push(__('ARV {0}', [money(v.arv)]))
+    if (v.as_is) bits.push(__('As-is {0}', [money(v.as_is)]))
+    toast.success(__('Saved {0}', [bits.join(' · ')]))
+    emit('saved')
+    return true
+  } catch (e) {
+    toast.error(e.messages?.[0] || __('Could not save the values.'))
+    return false
+  } finally {
+    savingValues.value = false
   }
 }
 
@@ -2429,5 +2633,46 @@ input.offer.bad {
 }
 .tbl .rm button:hover {
   color: var(--ink-red-3);
+}
+.save.alt {
+  margin-left: 4px;
+  background: var(--surface-white);
+  color: var(--ink-gray-8);
+}
+.roles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--ink-gray-6);
+  font-variant-numeric: tabular-nums;
+}
+.role-sum b {
+  font-weight: 500;
+}
+.role-sum.on {
+  color: var(--ink-gray-9);
+}
+.tbl tr.off td:not(.feeds):not(.rm) {
+  color: var(--ink-gray-4);
+}
+.tbl .feeds select {
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: none;
+  padding: 0 14px 0 2px;
+  font: inherit;
+  font-size: 11px;
+  color: var(--ink-gray-6);
+  cursor: pointer;
+  background-position: right 0 center;
+}
+.tbl .feeds select:hover {
+  border-color: var(--outline-gray-2);
+}
+.tbl .feeds select.manual {
+  color: var(--ink-gray-9);
+  font-weight: 600;
 }
 </style>

@@ -56,6 +56,7 @@
         :seller-note="sellerNote"
         :seed="practiceSeed"
         :prefer-kind="preferKind"
+        :can-set-roles="!isPractice && !!data?.roles_supported"
         @remove="setCompState($event, 'none')"
         @open="openCompDetail"
         @kind="onCalcKind"

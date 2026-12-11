@@ -121,7 +121,18 @@
           <div class="mb-1 text-xs text-ink-gray-5">
             {{ o.by_name }} · {{ formatDate(o.at) }}
           </div>
-          <CashOfferComment :html="o.html" :lead="propertyId" @saved="onCalcSaved" />
+          <!-- eslint-disable-next-line vue/no-v-html -->
+          <div
+            v-if="o.offer?.kind === 'values'"
+            class="prose-f text-p-sm"
+            v-html="sanitizeHTML(o.html)"
+          />
+          <CashOfferComment
+            v-else
+            :html="o.html"
+            :lead="propertyId"
+            @saved="onCalcSaved"
+          />
         </div>
       </div>
       <div v-else class="text-sm text-ink-gray-5">
@@ -210,7 +221,7 @@ import CompStepsRail from '@/components/CompStepsRail.vue'
 import CashOfferComment from '@/components/Activities/CashOfferComment.vue'
 import LeadPicker from '@/components/LeadPicker.vue'
 import { sidebarCollapsedOverride } from '@/composables/settings'
-import { formatDate } from '@/utils'
+import { formatDate, sanitizeHTML } from '@/utils'
 import { stageDot } from '@/utils/propertyStages'
 import {
   Breadcrumbs,
