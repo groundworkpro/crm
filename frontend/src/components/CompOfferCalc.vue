@@ -501,6 +501,9 @@
           · {{ __('No comp feeds {0}, so all of them are used', [valueRole === 'arv' ? __('ARV') : __('As-is')]) }}
         </span>
       </div>
+      <p v-if="splitTables && valueRole && tableComps.some(c => compState(c) === 'pending' && !feeds(c, valueRole))" class="askgap">
+        {{ __('To include a greyed-out pending comp in this value, change its Feeds pick to Both.') }}
+      </p>
       <!-- One table, a tbody per group, so the columns line up between Sold
            and Listed & pending without fixing any widths. -->
       <table class="tbl">
@@ -843,6 +846,8 @@ function fresh(k, f) {
 
 const ARV_SOURCES = [
   { key: 'sold', label: __('Sold') },
+  { key: 'sold_pending', label: __('Sold & pending') },
+  { key: 'pending', label: __('Pending only') },
   { key: 'live', label: __('Listed & pending') },
   { key: 'all', label: __('All') },
 ]
@@ -1432,6 +1437,8 @@ const groups = computed(() => {
   return {
     all: psfStats(all),
     sold: psfStats(all.filter((c) => !isLiveRow(c))),
+    sold_pending: psfStats(all.filter((c) => !isLiveRow(c) || compState(c) === 'pending')),
+    pending: psfStats(all.filter((c) => compState(c) === 'pending')),
     live: psfStats(all.filter(isLiveRow)),
   }
 })
@@ -1461,9 +1468,13 @@ const askGap = computed(() => {
 })
 const avgPsf = computed(() => groups.value[arvSource.value].psf)
 
-// Both values side by side, through the same Sold / Listed / All pick.
+// Both values side by side, through the same status-source pick.
 function inSource(list) {
   if (!splitTables.value || arvSource.value === 'all') return list
+  if (arvSource.value === 'pending') return list.filter((c) => compState(c) === 'pending')
+  if (arvSource.value === 'sold_pending') {
+    return list.filter((c) => !isLiveRow(c) || compState(c) === 'pending')
+  }
   return list.filter((c) => (arvSource.value === 'live') === isLiveRow(c))
 }
 const roleStats = computed(() => ({
