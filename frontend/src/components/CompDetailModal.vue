@@ -339,6 +339,22 @@
               </div>
             </div>
 
+            <section
+              v-if="!subjectMode && !loading && response"
+              class="mt-5 rounded-lg border border-outline-gray-2 bg-surface-gray-1 p-3"
+              aria-label="Condition summary"
+            >
+              <div class="text-sm font-medium text-ink-gray-8">{{ __('Condition summary') }}</div>
+              <p class="mt-2 text-sm leading-relaxed text-ink-gray-7">{{ __(conditionSummary.text) }}</p>
+              <div v-for="quote in conditionSummary.quotes" :key="quote.text" class="mt-3">
+                <div class="text-xs font-medium text-ink-gray-5">{{ __(quote.topic) }}</div>
+                <blockquote class="mt-1 border-l-2 border-outline-gray-3 pl-2 text-sm leading-relaxed text-ink-gray-7">“{{ quote.text }}”</blockquote>
+              </div>
+              <p v-if="details?.description" class="mt-3 text-xs leading-relaxed text-ink-gray-5">
+                {{ __('Extracted listing clues, not photo-verified. Listing date is unverified; this may not describe condition at the sale date.') }}
+              </p>
+            </section>
+
             <div v-if="timeline.length" class="mt-5">
               <div class="text-sm font-medium text-ink-gray-8">{{ __('Property history') }}</div>
               <div class="mt-2 flex flex-col gap-2 text-sm">
@@ -349,12 +365,12 @@
               </div>
             </div>
 
-            <div v-if="details?.description" class="mt-5">
-              <div class="text-sm font-medium text-ink-gray-8">{{ __('About this property') }}</div>
+            <details v-if="details?.description" class="mt-5" :open="subjectMode">
+              <summary class="cursor-pointer text-sm font-medium text-ink-gray-8">{{ __('Full listing description') }}</summary>
               <p class="mt-2 whitespace-pre-line text-sm leading-relaxed text-ink-gray-6">
                 {{ details.description }}
               </p>
-            </div>
+            </details>
 
             <div
               v-if="error || (!loading && response && !response.available && !photos.length)"
@@ -393,6 +409,7 @@
 
 <script setup>
 import { COMP_CONDITION_TYPES, compsDetailUrl, compColor, compFit, compState, compStateLabel, daysToSell, finiteDays, formatCompMoney, ymdDate } from '@/utils/comps'
+import { compConditionSummary } from '@/utils/compCondition'
 import { copyToClipboard } from '@/utils'
 import { propertySearchAddress, providerLink, zillowUrl } from '@/utils/propertyLinks'
 import { Badge, Button, Dialog, FeatherIcon, call } from 'frappe-ui'
@@ -598,6 +615,7 @@ watch(photoIndex, () => {
 })
 
 const details = computed(() => response.value?.details || null)
+const conditionSummary = computed(() => compConditionSummary(details.value?.description))
 // These are the three real-photo rungs, plus the already-existing cover-photo
 // compatibility fallback. Street View MUST NOT enter this list: keeping it
 // separate makes the "only after every real photo is empty" contract visible
