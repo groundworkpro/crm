@@ -2,13 +2,13 @@
 
 Moved out of CLAUDE.md (too big to load every turn). CLAUDE.md keeps the commands and the rules that bite; the reasoning and history live here.
 
-`build_image.sh` was the deploy step. It **refuses a linked git worktree** —
-that path replaces prod with the whole tree and is how a feature branch
-deletes other people's live work. Merge to `groundwork`, deploy from the main
-checkout. `ALLOW_WORKTREE=1` overrides. Frontend has no
-tests upstream; the local `yarn build` and local `verify_ui` are the initial
-gates, while the in-image build and `smoke_test.py` are post-push deployment
-gates. Don't run `bench run-tests` against the prod site.
+For app changes, use `push_deploy.sh` from your own committed worktree as
+shown in CLAUDE.md. OVH merges the change into live; no Mac checks. Build and
+exercise UI changes in an authenticated local browser before shipping. Run
+`smoke_test.py` afterward. Don't run `bench run-tests` against the prod site.
+
+Only Frappe/base upgrades use `build_image.sh`. That path replaces the whole
+tree and requires the main `groundwork` checkout. Do not override its safeguards.
 
 **Timings (measured, per-step timing prints as it runs).** Frontend change
 ~75s; backend-only change ~30s, because the Dockerfile copies `crm/` BELOW
