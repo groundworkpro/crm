@@ -71,11 +71,11 @@ to prod. Production must never be the first place a UI change is exercised.
 - **Visual / UI verification — MANDATORY before push/deploy for any UI change.**
   Start the prod-backed local server with
   `cd frontend && CRM_DEV_TARGET=https://crm.groundworkpro.com yarn dev`, read
-  the actual port from `frontend/.dev-port`, and call π's `verify_ui` against
-  `http://localhost:<port>/crm`. If the relevant device target is not already
-  known, call `verify_ui` without a target first and ask Lance which target
-  matters. Exercise the changed behavior (click, type, unfold, save/reload where
-  safe) and verify the resulting state; merely loading the page is insufficient.
+  the actual port from `frontend/.dev-port`, and open the authenticated local
+  `http://localhost:<port>/crm` in a browser (for example, Playwright with
+  headless Chromium on agentbox). Exercise the change and check the resulting
+  state; merely loading the page is insufficient. Use a local browser yourself,
+  not a separate verification agent.
   Complete this local verification before committing/pushing or running
   `build_image.sh`. The dev page uses the real production database, so avoid or
   roll back destructive test data.
@@ -85,24 +85,21 @@ to prod. Production must never be the first place a UI change is exercised.
 
 ## Ship a change
 
-Do not deploy in order to test. The order is local compile + local `verify_ui`,
-then commit/push, then deploy and smoke-test:
+Do not deploy in order to test. Build and check UI changes locally first.
+After the checks pass, commit the intended changes and get shipping approval.
+Use any clean app worktree or branch, including on agentbox. No main checkout,
+rebase, or checks of either Mac. Production is `ovh-groundwork` only.
 
 ```bash
-# 1. Before commit/push/deploy (for frontend/UI work)
-cd frontend && yarn build
-CRM_DEV_TARGET=https://crm.groundworkpro.com yarn dev
-# read .dev-port and run verify_ui against http://localhost:<port>/crm
-
-# 2. After the local checks pass, commit and push this app repo
-# 3. Pull the latest deploy repo, then deploy and smoke-test
-cd ../../frappe-crm-deploy && git pull
-./scripts/push_deploy.sh && python3 scripts/smoke_test.py
+# Run in the app worktree. Set DEPLOY to the absolute path of the deploy repo.
+app=$(git rev-parse --show-toplevel)
+git -C "$DEPLOY" pull --ff-only &&
+  FORK="$app" "$DEPLOY/scripts/push_deploy.sh" &&
+  FORK="$app" python3 "$DEPLOY/scripts/smoke_test.py"
 ```
 
 **Deploys are a git push since 2026-09-24** — prod runs this repo from a host
-checkout, no image build. **Deploy from your own worktree/branch; do not
-rebase.** Run `../frappe-crm-deploy/scripts/push_deploy.sh` from inside the
+checkout, no image build. Run the deploy script from inside your app
 worktree (it detects it): the host merges your commit into whatever is live,
 runs `crm/tests/run_unit.py` on the merge, and ships it. Exit 2 = you and live
 edited the same lines — `git merge live/groundwork`, fix, re-run. Exit 3 =
@@ -124,9 +121,9 @@ cd frontend && CRM_DEV_TARGET=https://crm.groundworkpro.com yarn dev   # same co
 ```
 
 - Serves your local `frontend/src` with the API proxied to **production**. Anything you create is real.
-- Log in once with your password at the printed `localhost` URL. "Login with Email Link" does not work here.
+- Use the authenticated proxy or an approved local login. "Login with Email Link" does not work here.
 - Each server takes the first free port in 8080-8099 and writes it to `.dev-port`. Never assume 8080.
-- It mirrors itself to the other Mac, so the same `localhost:<port>` works from the Mini's Chrome.
+- On agentbox use `CRM_DEV_PEER= CRM_DEV_TAILSCALE=0` with `yarn dev` to keep the preview local.
 - One `node_modules` per worktree, and keep worktrees outside Dropbox (`~/crm-worktrees/`).
 - Don't trim the `crm-dev-boot` plugin, don't tune `yarn build` flags, and keep `vite-plugin-pwa` at 1.x or later (0.21 silently drops the service worker).
 
