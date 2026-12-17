@@ -88,6 +88,15 @@
                 <AddressIcon class="mt-0.5 size-3.5 shrink-0" />
                 <span class="min-w-0 break-words">{{ fullAddress }}</span>
               </a>
+              <AddressConfirm
+                v-if="addressIncomplete(doc)"
+                :lead="doc.name"
+                :street="doc.property_address"
+                :city="doc.property_city"
+                :state="doc.property_state"
+                :zip="doc.property_zip"
+                @saved="document.reload()"
+              />
               <DispoBuyerBadges
                 fetch
                 class="whitespace-normal"
@@ -406,7 +415,8 @@ import {
 } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import FilesUploader from '@/components/FilesUploader/FilesUploader.vue'
-import { leadSearchAddress, mapsUrl, zillowUrl } from '@/utils/propertyLinks'
+import { addressIncomplete, leadSearchAddress, mapsUrl, zillowUrl } from '@/utils/propertyLinks'
+import AddressConfirm from '@/components/AddressConfirm.vue'
 
 const { brand } = getSettings()
 const { $dialog, $socket } = globalStore()

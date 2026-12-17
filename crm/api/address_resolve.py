@@ -32,6 +32,7 @@ from __future__ import annotations
 import hashlib
 import math
 import os
+import re
 
 import frappe
 import requests
@@ -326,6 +327,26 @@ def _supported(doctype):
 		return False
 
 
+_ZIP_TAIL = re.compile(r"\b\d{5}(?:-\d{4})?\s*$")
+
+
+def address_incomplete(doc) -> bool:
+	"""A street with no city and no ZIP anywhere: the house cannot be located.
+
+	A Facebook form answer like "1204 3rd st" lands this way. A map lookup on it
+	picks *a* 3rd St somewhere (the Winston-Salem match had no house on it), so
+	the rep asks the seller instead of guessing. Placeholders such as "Unknown
+	property" have no house number and are not flagged.
+	"""
+	street = str(doc.get("property_address") or "").strip()
+	if not re.match(r"^\d+[A-Za-z]?\s+\S", street):
+		return False
+	if str(doc.get("property_city") or "").strip() or str(doc.get("property_zip") or "").strip():
+		return False
+	# Older imports keep the whole address in the street field.
+	return "," not in street and not _ZIP_TAIL.search(street)
+
+
 def _full_address(doc):
 	from crm.api.comps import _full_address as build
 	return build(doc)
@@ -549,6 +570,9 @@ def _status_from_doc(doc):
 		"suggested_address": doc.get("address_suggested") if valid else "",
 		"suggestion_key": doc.get("address_suggestion_key") if valid else "",
 		"suggestion_state": doc.get("address_suggestion_state") if valid else "",
+		"incomplete": getattr(doc, "doctype", None) == "CRM Lead" and address_incomplete(doc),
+		# The saved parts, so the confirm form can prefill without a second read.
+		"fields": {k: doc.get("property_" + k) or "" for k in ("address", "city", "state", "zip")},
 	}
 
 

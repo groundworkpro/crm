@@ -237,7 +237,13 @@
               </button>
               <div v-else class="mt-0.5 text-xs text-ink-gray-5">—</div>
               <div
-                v-if="item.zillow_unresolved"
+                v-if="item.address_incomplete"
+                class="mt-0.5 text-xs font-medium text-ink-amber-3"
+              >
+                {{ __('Address not confirmed — ask the seller for city and ZIP') }}
+              </div>
+              <div
+                v-else-if="item.zillow_unresolved"
                 class="mt-0.5 text-xs font-medium text-ink-amber-3"
               >
                 {{ __('Address not on Zillow — ask the seller') }}

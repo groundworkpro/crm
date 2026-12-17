@@ -790,3 +790,28 @@ class IngestRetry(unittest.TestCase):
 		self.assertFalse(out["retry_enqueued"])
 		enqueue.assert_not_called()
 		normal.assert_called_once_with("LEAD-1")
+
+
+class AddressIncomplete(unittest.TestCase):
+	"""A street with no city and no ZIP is held for the seller to confirm."""
+
+	def check(self, street, city="", zipcode="", state=""):
+		return ar.address_incomplete({"property_address": street, "property_city": city,
+		                              "property_zip": zipcode, "property_state": state})
+
+	def test_facebook_street_only_is_incomplete(self):
+		# CRM-LEAD-2026-02349: the seller typed "1204 3rd st"; state came from the ad market.
+		self.assertTrue(self.check("1204 3rd st", state="NC"))
+
+	def test_city_or_zip_field_is_enough(self):
+		self.assertFalse(self.check("1204 3rd st", city="Winston-Salem"))
+		self.assertFalse(self.check("1204 3rd st", zipcode="27101"))
+
+	def test_full_address_in_the_street_field(self):
+		self.assertFalse(self.check("148 Chapel St, Lockport, NY 14094"))
+		self.assertFalse(self.check("109 old dingo way thurmond nc 28683"))
+
+	def test_placeholders_and_blanks_are_not_flagged(self):
+		self.assertFalse(self.check("Unknown property"))
+		self.assertFalse(self.check(""))
+

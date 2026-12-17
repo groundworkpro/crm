@@ -1246,6 +1246,8 @@ def get_today_board(
 		)
 		incoming_by_lead = {row.n: row.last_incoming_text for row in incoming}
 
+	from crm.api.address_resolve import address_incomplete
+
 	for r in rows:
 		l = leads.get(r.lead) or {}
 		r["lead_name"] = l.get("lead_name") or r.lead
@@ -1257,6 +1259,7 @@ def get_today_board(
 		# Cheap: these are already on the lead. A miss is only flagged after we have
 		# actually asked Zillow — never on a card nobody has opened comps for.
 		r["zillow_unresolved"] = bool(l.get("zillow_fetched_at")) and not l.get("zillow_zpid")
+		r["address_incomplete"] = address_incomplete(l)
 		# Bonus-wallet iSTL buy: the provider will not refund. Chip on the card so
 		# a setter doesn't spend a 10-dial streak chasing a denial.
 		r["non_refundable"] = bool(l.get("custom_non_refundable"))

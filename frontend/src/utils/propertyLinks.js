@@ -50,6 +50,16 @@ export function leadSearchAddress(lead) {
   })
 }
 
+// Mirrors crm.api.address_resolve.address_incomplete: a street with no city
+// and no ZIP anywhere (a Facebook form answer like "1204 3rd st"). The seller
+// confirms it; a map match on a bare street is a guess.
+export function addressIncomplete(lead) {
+  const street = String(lead?.property_address || '').trim()
+  if (!/^\d+[A-Za-z]?\s+\S/.test(street)) return false
+  if (String(lead?.property_city || '').trim() || String(lead?.property_zip || '').trim()) return false
+  return !street.includes(',') && !/\b\d{5}(?:-\d{4})?\s*$/.test(street)
+}
+
 export function mapsUrl(address) {
   return address
     ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`

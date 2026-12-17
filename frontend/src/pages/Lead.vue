@@ -155,6 +155,15 @@
                 <AddressIcon class="mt-0.5 size-3.5 shrink-0" />
                 <span class="min-w-0 break-words">{{ fullAddress }}</span>
               </a>
+              <AddressConfirm
+                v-if="addressIncomplete(doc)"
+                :lead="doc.name"
+                :street="doc.property_address"
+                :city="doc.property_city"
+                :state="doc.property_state"
+                :zip="doc.property_zip"
+                @saved="document.reload()"
+              />
               <!-- Who already buys here: same chips as the Kanban. The parent
                    column is `truncate` (whitespace-nowrap), so wrap them or a
                    second badge clips. -->
@@ -505,7 +514,8 @@ import {
 import { getView } from '@/utils/view'
 import { formatPhone } from '@/utils/phoneFormat'
 import { listLeadPhones, primaryLeadPhone } from '@/utils/leadPhones'
-import { leadSearchAddress, mapsUrl, zillowUrl } from '@/utils/propertyLinks'
+import { addressIncomplete, leadSearchAddress, mapsUrl, zillowUrl } from '@/utils/propertyLinks'
+import AddressConfirm from '@/components/AddressConfirm.vue'
 import { clickToCall } from '@/composables/clickToCall'
 import { getSettings } from '@/stores/settings'
 import { globalStore } from '@/stores/global'

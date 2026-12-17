@@ -374,8 +374,24 @@
           </div>
         </div>
 
+        <!-- While held, the map's "possible correction" is hidden: on a bare
+             street it is a guess at which town, the thing the seller confirms. -->
+        <AddressConfirm
+          v-if="addressHold"
+          class="mb-2"
+          :lead="lead"
+          :street="addressResolution?.fields?.address"
+          :city="addressResolution?.fields?.city"
+          :state="addressResolution?.fields?.state"
+          :zip="addressResolution?.fields?.zip"
+          @saved="onAddressConfirmed"
+        >
+          <template #actions>
+            <Button size="sm" variant="ghost" :label="__('Comp anyway')" @click="compAnyway" />
+          </template>
+        </AddressConfirm>
         <ZillowAddressMatch
-          v-if="!hideAddressMatch && lead && (zillowMatch || addressResolution?.suggestion_state === 'pending')"
+          v-if="!addressHold && !hideAddressMatch && lead && (zillowMatch || addressResolution?.suggestion_state === 'pending')"
           :lead="lead"
           :address="data?.address || address"
           :match="zillowMatch"
@@ -833,6 +849,7 @@ import CompSubjectCard from '@/components/CompSubjectCard.vue'
 import CompHelpKey from '@/components/CompHelpKey.vue'
 import CompOfferCalc from '@/components/CompOfferCalc.vue'
 import ZillowAddressMatch from '@/components/ZillowAddressMatch.vue'
+import AddressConfirm from '@/components/AddressConfirm.vue'
 import FilterIcon from '@/components/Icons/FilterIcon.vue'
 import { useKeyboardShortcuts } from '@/composables/useKeyboardShortcuts'
 import {
@@ -1760,8 +1777,33 @@ const emptyMessage = computed(() => {
 const zillowMatch = computed(() => data.value?.zillow_match || null)
 const addressResolution = ref(null)
 let addressStatusToken = 0
+// A street with no city or ZIP: comps would be for whichever "3rd St" a map
+// picks. Held until the rep enters what the seller confirms, or says go anyway.
+const compAnywayFor = ref('')
+const addressHold = computed(
+  () => Boolean(addressResolution.value?.incomplete) && compAnywayFor.value !== props.lead,
+)
+let addressStatusLoad = null
 
-async function loadAddressStatus() {
+function loadAddressStatus() {
+  addressStatusLoad = fetchAddressStatus()
+  return addressStatusLoad
+}
+
+function compAnyway() {
+  compAnywayFor.value = props.lead
+  load({ explicit: false })
+}
+
+async function onAddressConfirmed(values) {
+  if (data.value) data.value.address = values?.property_address || data.value.address
+  subjectStreetView.value = null
+  subjectStreetViewAttempted.value = false
+  await loadAddressStatus()
+  load({ explicit: false })
+}
+
+async function fetchAddressStatus() {
   if (!props.lead || (props.practiceAttempt && props.practiceProperty)) return
   const token = ++addressStatusToken
   try {
@@ -3235,6 +3277,11 @@ function schedulePoll(d, settled = false) {
 let loadGen = 0
 async function load({ explicit = userTouched.value, quiet = false, settle = false } = {}) {
   if (!props.lead) return
+  if (addressStatusLoad && !isPractice.value) await addressStatusLoad
+  if (addressHold.value && !isPractice.value) {
+    loading.value = false
+    return
+  }
   stopPoll()
   if (!quiet) {
     pollSince = 0
