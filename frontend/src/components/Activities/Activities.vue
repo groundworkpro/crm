@@ -1582,14 +1582,16 @@ const smsBox = ref(null)
 
 const draftLoadedFor = ref('')
 watch(
-  () => [refundDraft.value?.reply, props.docname, emailBox.value],
+  () => [refundDraft.value?.reply, props.docname, emailBox.value, title.value],
   () => {
     const d = refundDraft.value
+    // Tab panels remount Activities: loading a saved reply must never navigate
+    // back to Emails when the user is trying to open Calls (or another tab).
+    if (title.value !== 'Emails') return
     if (!d?.reply || props.doctype !== 'CRM Lead') return
     if (!emailBox.value?.loadDraft) return
     if (draftLoadedFor.value === props.docname) return
     draftLoadedFor.value = props.docname
-    changeTabTo('emails')
     nextTick(() => {
       const last = emailMessages.value[0]
       emailBox.value.loadDraft({
