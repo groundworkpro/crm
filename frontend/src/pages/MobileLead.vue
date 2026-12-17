@@ -79,14 +79,14 @@
               </div>
               <a
                 v-if="doc.property_address"
-                :href="`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(doc.property_address)}`"
+                :href="mapsUrl(fullAddress)"
                 target="_blank"
                 rel="noopener noreferrer"
-                :title="doc.property_address"
-                class="flex items-center gap-1.5 truncate text-sm text-ink-gray-7 hover:text-ink-gray-9 hover:underline"
+                :title="fullAddress"
+                class="flex items-start gap-1.5 whitespace-normal text-sm text-ink-gray-7 hover:text-ink-gray-9 hover:underline"
               >
-                <AddressIcon class="size-3.5 shrink-0" />
-                <span class="truncate">{{ doc.property_address }}</span>
+                <AddressIcon class="mt-0.5 size-3.5 shrink-0" />
+                <span class="min-w-0 break-words">{{ fullAddress }}</span>
               </a>
               <DispoBuyerBadges
                 fetch
@@ -406,7 +406,7 @@ import {
 } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import FilesUploader from '@/components/FilesUploader/FilesUploader.vue'
-import { mapsUrl, zillowUrl } from '@/utils/propertyLinks'
+import { leadSearchAddress, mapsUrl, zillowUrl } from '@/utils/propertyLinks'
 
 const { brand } = getSettings()
 const { $dialog, $socket } = globalStore()
@@ -461,6 +461,7 @@ const {
 } = useDocument('CRM Lead', props.leadId)
 
 const doc = computed(() => document.doc || {})
+const fullAddress = computed(() => leadSearchAddress(doc.value))
 
 onMounted(async () => {
   if (document.doc) await triggerOnRender()

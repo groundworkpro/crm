@@ -39,6 +39,17 @@ export function propertySearchAddress(property) {
   return address
 }
 
+// Lead street/locality are separate fields, though older imports can contain
+// the entire address in property_address. Reuse the duplicate-safe formatter.
+export function leadSearchAddress(lead) {
+  return propertySearchAddress({
+    address: lead?.property_address,
+    city: lead?.property_city,
+    state: lead?.property_state,
+    zip: lead?.property_zip,
+  })
+}
+
 export function mapsUrl(address) {
   return address
     ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`

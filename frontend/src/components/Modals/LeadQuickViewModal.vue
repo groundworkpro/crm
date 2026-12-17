@@ -78,12 +78,12 @@
               </a>
               <a
                 v-if="leadDoc?.property_address"
-                :href="mapsUrl(leadDoc.property_address)"
+                :href="mapsUrl(leadSearchAddress(leadDoc))"
                 target="_blank"
                 rel="noopener"
                 class="text-left hover:text-ink-blue-3 hover:underline"
               >
-                {{ leadDoc.property_address }}
+                {{ leadSearchAddress(leadDoc) }}
               </a>
               <a
                 v-if="leadDoc?.email"
@@ -138,7 +138,7 @@ import Activities from '@/components/Activities/Activities.vue'
 import FirstCallReadCard from '@/components/FirstCallReadCard.vue'
 import { formatPhone } from '@/utils/phoneFormat'
 import { clickToCall } from '@/composables/clickToCall'
-import { mapsUrl } from '@/utils/propertyLinks'
+import { leadSearchAddress, mapsUrl } from '@/utils/propertyLinks'
 import IndicatorIcon from '@/components/Icons/IndicatorIcon.vue'
 import { usersStore } from '@/stores/users'
 import { statusesStore } from '@/stores/statuses'

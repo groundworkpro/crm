@@ -146,14 +146,14 @@
               </Tooltip>
               <a
                 v-if="doc.property_address"
-                :href="`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(doc.property_address)}`"
+                :href="mapsUrl(fullAddress)"
                 target="_blank"
                 rel="noopener noreferrer"
-                :title="doc.property_address"
-                class="flex items-center gap-1.5 truncate text-sm text-ink-gray-7 hover:text-ink-gray-9 hover:underline"
+                :title="fullAddress"
+                class="flex items-start gap-1.5 whitespace-normal text-sm text-ink-gray-7 hover:text-ink-gray-9 hover:underline"
               >
-                <AddressIcon class="size-3.5 shrink-0" />
-                <span class="truncate">{{ doc.property_address }}</span>
+                <AddressIcon class="mt-0.5 size-3.5 shrink-0" />
+                <span class="min-w-0 break-words">{{ fullAddress }}</span>
               </a>
               <!-- Who already buys here: same chips as the Kanban. The parent
                    column is `truncate` (whitespace-nowrap), so wrap them or a
@@ -505,7 +505,7 @@ import {
 import { getView } from '@/utils/view'
 import { formatPhone } from '@/utils/phoneFormat'
 import { listLeadPhones, primaryLeadPhone } from '@/utils/leadPhones'
-import { mapsUrl, zillowUrl } from '@/utils/propertyLinks'
+import { leadSearchAddress, mapsUrl, zillowUrl } from '@/utils/propertyLinks'
 import { clickToCall } from '@/composables/clickToCall'
 import { getSettings } from '@/stores/settings'
 import { globalStore } from '@/stores/global'
@@ -576,6 +576,7 @@ const {
 const canDelete = computed(() => permissions.data?.permissions?.delete || false)
 
 const doc = computed(() => document.doc || {})
+const fullAddress = computed(() => leadSearchAddress(doc.value))
 
 // Open comps + 1 Zillow tab + 1 Google Maps tab for this lead's property. All three
 // window.opens stay in the same click gesture so the popup blocker allows them.

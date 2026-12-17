@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { propertySearchAddress, providerLink, zillowUrl } from '../src/utils/propertyLinks.js'
+import { leadSearchAddress, mapsUrl, propertySearchAddress, providerLink, zillowUrl } from '../src/utils/propertyLinks.js'
 
 const address = '1620 Iowa Ave E, Saint Paul, MN 55106'
 const realtor = 'https://www.realtor.com/realestateandhomes-detail/1620-Iowa-Ave-E_Saint-Paul_MN_55106_M76973-83695'
@@ -24,5 +24,13 @@ assert.equal(propertySearchAddress({ address, city: 'Saint Paul', state: 'MN', z
 assert.equal(propertySearchAddress({ address: '1620 Iowa Ave E', city: 'Saint Paul', state: 'MN', zip: '55106' }), '1620 Iowa Ave E, Saint Paul, MN, 55106')
 assert.equal(propertySearchAddress({ address: '100 Main St', city: 'Indianapolis', state: 'IN' }), '100 Main St, Indianapolis, IN')
 assert.equal(propertySearchAddress(null), '')
+const lead = { property_address: '1620 Iowa Ave E', property_city: 'Saint Paul', property_state: 'MN', property_zip: '55106' }
+assert.equal(leadSearchAddress(lead), '1620 Iowa Ave E, Saint Paul, MN, 55106')
+assert.equal(leadSearchAddress({ ...lead, property_address: address }), address)
+assert.equal(leadSearchAddress(null), '')
+assert.equal(leadSearchAddress({ property_city: 'Saint Paul' }), '')
+// Joshua's saved record has no city/ZIP. Never silently accept a suggestion.
+assert.equal(leadSearchAddress({ property_address: '1204 3rd st', property_state: 'NC', address_suggested: '1204 S Third St, Mebane, NC 27302' }), '1204 3rd st, NC')
+assert.equal(new URL(mapsUrl(leadSearchAddress(lead))).searchParams.get('query'), '1620 Iowa Ave E, Saint Paul, MN, 55106')
 assert.equal(zillowUrl(address), 'https://www.zillow.com/homes/1620-Iowa-Ave-E-Saint-Paul-MN-55106_rb/')
 console.log('propertyLinks: direct provider URLs, explicit Google fallbacks, URL safety, full address, Zillow regression passed')
