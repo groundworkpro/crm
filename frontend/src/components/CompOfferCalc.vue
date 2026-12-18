@@ -1162,7 +1162,12 @@ function persist() {
   }
 }
 
-watch([storageKey, () => props.seed], loadSaved, { immediate: true })
+// Watch the seed by CONTENT, not identity: every comps reload (Rental flips the
+// map to rentals, a filter, a source toggle) returns a fresh but equal `offer`
+// object, and re-hydrating on it threw the rep back to the saved calc's kind
+// (cash) and wiped unsaved edits (Exe, 2026-12-18, PROP-00031).
+const seedKey = computed(() => (props.seed ? JSON.stringify(props.seed) : ''))
+watch([storageKey, seedKey], loadSaved, { immediate: true })
 watch(books, persist, { deep: true })
 watch(kind, persist)
 
