@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { addressIncomplete, leadSearchAddress, mapsUrl, propertySearchAddress, providerLink, zillowUrl } from '../src/utils/propertyLinks.js'
+import { addressIncomplete, leadSearchAddress, leadZillowUrl, mapsUrl, propertySearchAddress, providerLink, zillowUrl } from '../src/utils/propertyLinks.js'
 
 const address = '1620 Iowa Ave E, Saint Paul, MN 55106'
 const realtor = 'https://www.realtor.com/realestateandhomes-detail/1620-Iowa-Ave-E_Saint-Paul_MN_55106_M76973-83695'
@@ -42,3 +42,9 @@ assert.equal(addressIncomplete(null), false)
 assert.equal(new URL(mapsUrl(leadSearchAddress(lead))).searchParams.get('query'), '1620 Iowa Ave E, Saint Paul, MN, 55106')
 assert.equal(zillowUrl(address), 'https://www.zillow.com/homes/1620-Iowa-Ave-E-Saint-Paul-MN-55106_rb/')
 console.log('propertyLinks: direct provider URLs, explicit Google fallbacks, URL safety, full address, Zillow regression passed')
+
+// Lead page Zillow link uses city/state/ZIP, not the bare street (CRM-LEAD-2026-02347).
+assert.equal(
+  leadZillowUrl({ property_address: '308 W Main St', property_city: 'Kutztown', property_state: 'PA', property_zip: '19530' }),
+  'https://www.zillow.com/homes/308-W-Main-St-Kutztown-PA-19530_rb/',
+)

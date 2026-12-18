@@ -514,7 +514,7 @@ import {
 import { getView } from '@/utils/view'
 import { formatPhone } from '@/utils/phoneFormat'
 import { listLeadPhones, primaryLeadPhone } from '@/utils/leadPhones'
-import { addressIncomplete, leadSearchAddress, mapsUrl, zillowUrl } from '@/utils/propertyLinks'
+import { addressIncomplete, leadSearchAddress, leadZillowUrl, mapsUrl } from '@/utils/propertyLinks'
 import AddressConfirm from '@/components/AddressConfirm.vue'
 import { clickToCall } from '@/composables/clickToCall'
 import { getSettings } from '@/stores/settings'
@@ -599,8 +599,8 @@ function openResearchTabs() {
   // Comps + one Zillow + Maps (Dennis, 2026-09-10: Zillow is a reference
   // point now, not the comping tool, so the second Zillow tab is gone).
   window.open(`/crm/leads/${props.leadId}/comps`, '_blank', 'noopener')
-  window.open(zillowUrl(address), '_blank', 'noopener')
-  window.open(mapsUrl(address), '_blank', 'noopener')
+  window.open(leadZillowUrl(doc.value), '_blank', 'noopener')
+  window.open(mapsUrl(leadSearchAddress(doc.value)), '_blank', 'noopener')
 }
 
 // Secondary header actions, collapsed into the "More" menu next to the name.
@@ -660,7 +660,7 @@ const moreActions = computed(() => {
     icon: 'home',
     onClick: () =>
       d.property_address
-        ? window.open(zillowUrl(d.property_address), '_blank', 'noopener')
+        ? window.open(leadZillowUrl(d), '_blank', 'noopener')
         : toast.error(__('Set a property address to view on Zillow')),
   })
   items.push({

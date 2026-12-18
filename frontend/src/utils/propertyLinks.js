@@ -53,6 +53,14 @@ export function leadSearchAddress(lead) {
 // Mirrors crm.api.address_resolve.address_incomplete: a street with no city
 // and no ZIP anywhere (a Facebook form answer like "1204 3rd st"). The seller
 // confirms it; a map match on a bare street is a guess.
+// The lead's house on Zillow, searched by the FULL address as the comps page
+// does. A bare street ("308 W Main St") lands Zillow on some other town's
+// 308 W Main St (Exe, 2026-12-18, CRM-LEAD-2026-02347). Not the stamped
+// zillow_zpid: a wrong-house match the comps page rejects keeps its stamp.
+export function leadZillowUrl(lead) {
+  return zillowUrl(leadSearchAddress(lead))
+}
+
 export function addressIncomplete(lead) {
   const street = String(lead?.property_address || '').trim()
   if (!/^\d+[A-Za-z]?\s+\S/.test(street)) return false
