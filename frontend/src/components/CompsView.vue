@@ -585,6 +585,7 @@
                 @open="openSubjectDetail"
                 @street="openStreetView(null)"
                 @save-sqft="saveSubjectSqft"
+                @save-type="saveSubjectType"
               />
 
               <!-- Ask AI's comps, separate from the rep's board so the two can be
@@ -3176,6 +3177,25 @@ async function saveSubjectSqft(sqft) {
     await load()
   } catch (e) {
     toast.error(e.messages?.[0] || __('Could not update the square footage.'))
+  }
+}
+
+/**
+ * Save (or clear, with null) the subject's home type, then reload: the pin glyph
+ * and the Type filter ladder are derived server-side from the subject facts.
+ * Ask AI's next run on this lead uses the same type.
+ */
+async function saveSubjectType(homeType) {
+  if (!props.lead || isPractice.value) return
+  try {
+    await call('crm.api.comps.set_subject_type', {
+      lead: props.lead,
+      home_type: homeType || '',
+    })
+    toast.success(homeType ? __('Home type updated') : __('Back to the records\' home type'))
+    await load()
+  } catch (e) {
+    toast.error(e.messages?.[0] || __('Could not update the home type.'))
   }
 }
 

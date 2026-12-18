@@ -66,6 +66,42 @@
         <span v-if="manualSqft && !editingSqft" class="rounded bg-surface-gray-2 px-1 text-2xs text-ink-gray-6" :title="__('Square footage was set manually and overrides Zillow/listing data')">
           {{ __('Manual sqft') }}
         </span>
+        <!-- Home type: the pin glyph, the Type filter ladder and Ask AI all read
+             it, and a stale county record can call a house land. -->
+        <button
+          v-if="canEditSqft && !editingType"
+          class="rounded px-1 text-2xs text-ink-gray-5 transition hover:bg-surface-gray-2 hover:text-ink-gray-8"
+          :title="__('Set the home type')"
+          @click.stop="startTypeEdit"
+        >
+          {{ manualType ? __('Manual type') : __('Type') }}
+          <FeatherIcon name="edit-2" class="inline size-2.5" />
+        </button>
+      </div>
+      <div
+        v-if="typeNote && !editingType"
+        class="mt-0.5 text-2xs text-ink-gray-5"
+      >
+        {{ typeNote }}
+      </div>
+      <div v-if="editingType" class="mt-1 flex items-center gap-1" @click.stop>
+        <select
+          v-model="typeDraft"
+          class="h-6 rounded border border-outline-gray-2 bg-surface-white py-0 pl-1.5 pr-6 text-xs text-ink-gray-9 focus:border-outline-gray-4 focus:outline-none"
+          @keydown.esc.prevent="editingType = false"
+        >
+          <option v-for="t in HOME_TYPES" :key="t.value" :value="t.value">{{ t.label }}</option>
+        </select>
+        <Button size="sm" variant="solid" :label="__('Save')" @click.stop="saveType" />
+        <Button
+          v-if="manualType"
+          size="sm"
+          variant="subtle"
+          :label="__('Reset')"
+          :title="__('Clear the manual type and go back to the records')"
+          @click.stop="clearType"
+        />
+        <Button size="sm" variant="ghost" icon="x" @click.stop="editingType = false" />
       </div>
       <div v-if="editingSqft" class="mt-1 flex items-center gap-1" @click.stop>
         <input
@@ -142,7 +178,51 @@ const props = defineProps({
   // Off in practice runs: the override is a team-wide fact write on the lead.
   canEditSqft: { type: Boolean, default: false },
 })
-const emit = defineEmits(['open', 'street', 'saveSqft'])
+const emit = defineEmits(['open', 'street', 'saveSqft', 'saveType'])
+
+// --- manual home type ----------------------------------------------------
+// Keys match ai_pricer.HOME_TYPES: the type is stored with Ask AI's facts.
+const HOME_TYPES = [
+  { value: 'single_family', label: 'Single Family' },
+  { value: 'townhouse', label: 'Townhouse' },
+  { value: 'condo', label: 'Condo' },
+  { value: 'multi_family', label: 'Multi-Family' },
+  { value: 'manufactured', label: 'Manufactured' },
+  { value: 'land', label: 'Land' },
+]
+const editingType = ref(false)
+const typeDraft = ref('single_family')
+const manualType = computed(() => !!props.subject?.home_type)
+
+// Say so when the type shown is not what the records say (a manual type, or a
+// "land" record under a house that was read as a house).
+const typeNote = computed(() => {
+  const s = props.subject || {}
+  const rec = s.property_type_records
+  if (!rec || rec === s.property_type) return ''
+  return manualType.value
+    ? __('Records say {0}; set to {1} by hand', [rec, s.property_type])
+    : __('Records say {0}, but it has a house; shown as {1}', [rec, s.property_type])
+})
+
+function startTypeEdit() {
+  const s = props.subject || {}
+  const cur = HOME_TYPES.find(
+    (t) => t.value === s.home_type || t.label.toLowerCase() === String(s.property_type || '').toLowerCase(),
+  )
+  typeDraft.value = cur ? cur.value : 'single_family'
+  editingType.value = true
+}
+
+function saveType() {
+  editingType.value = false
+  emit('saveType', typeDraft.value)
+}
+
+function clearType() {
+  editingType.value = false
+  emit('saveType', null)
+}
 
 // --- manual sqft override ------------------------------------------------
 const editingSqft = ref(false)

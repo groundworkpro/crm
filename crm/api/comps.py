@@ -146,6 +146,20 @@ SELECTED_FIELD = "comps_selected"
 #: corrected measurement is correct for everyone.
 SQFT_FIELD = "sqft_override"
 
+#: The home types a rep can set on the subject, keyed the way Ask AI stores them
+#: (`ai_pricer.HOME_TYPES`, saved under `ai_subject_facts:<lead>`), labelled the way
+#: the comps Type filter and the pin glyphs read them. One store for both, so a
+#: type fixed on the map is the type Ask AI prices and vice versa.
+HOME_TYPE_LABELS = {
+	"single_family": "Single Family",
+	"townhouse": "Townhouse",
+	"condo": "Condo",
+	"multi_family": "Multi-Family",
+	"manufactured": "Manufactured",
+	"land": "Land",
+}
+_LAND_RX = re.compile(r"\b(land|lot)\b|vacant", re.I)
+
 #: Per-lead, TEAM-WIDE square footage a rep typed in for a COMP (comp docname ->
 #: int sqft). Every source sometimes has no living area for a house (Dennis,
 #: 2026-10-01: a sold comp with "Living area —" cannot feed the $/sf average), and
@@ -696,8 +710,11 @@ def _fill_from_redfin(subject, rec) -> None:
 		subject[f"{key}_label"] = _band_label(band, unit, group)
 		src[key] = "redfin"
 	if not subject.get("property_type") and rec.get("property_type"):
-		subject["property_type"] = rec["property_type"]
-		src["property_type"] = "redfin"
+		ptype, how = _house_type(rec["property_type"], _built(subject), [])
+		subject["property_type"] = ptype
+		src["property_type"] = how or "redfin"
+		if how:
+			subject["property_type_records"] = rec["property_type"]
 	subject["has_redfin"] = bool(rec.get("property_id")) or subject.get("has_redfin")
 
 
@@ -837,12 +854,32 @@ def _subject_facts(doc, redfin_rec=None):
 
 	r_type = (redfin_facts or {}).get("property_type")
 	z_type = (zillow or {}).get("property_type")
-	ptype = r_type or z_type or (listing or {}).get("property_type") or None
+	l_type = (listing or {}).get("property_type")
+	ptype = r_type or z_type or l_type or None
 	facts["property_type"] = ptype
 	if ptype:
 		facts["source"]["property_type"] = (
 			"redfin" if r_type else "zillow" if z_type else "listing"
 		)
+	# A record that says land under a house with living area, beds or a build year
+	# is a county record from before the house went up (379 W Maple Ave, Mocksville:
+	# Redfin "Vacant Land" with 2,058 sf, 4 bd, built 1966; Zillow single family —
+	# the pin wore the land mark and the ladder filtered to land. Exe, 2026-12-18).
+	# Same rule as Ask AI's step 1 (comping-computers `decide.fill_type`).
+	fixed, how = _house_type(ptype, _built(facts), [("zillow", z_type), ("listing", l_type)])
+	if how:
+		facts["property_type_records"] = ptype
+		facts["property_type"] = fixed
+		facts["source"]["property_type"] = how
+	# A rep's home type beats every source (set on the subject card or in Ask AI's
+	# low-confidence box; both write the same store).
+	rep = _rep_home_type(doc.name)
+	facts["home_type"] = rep
+	if rep:
+		if ptype and not facts.get("property_type_records"):
+			facts["property_type_records"] = ptype
+		facts["property_type"] = HOME_TYPE_LABELS[rep]
+		facts["source"]["property_type"] = "manual"
 
 	# The headline: what it actually SOLD for, and when. A Public Record transaction
 	# out of Zillow's priceHistory is a far stronger claim than the comp inventory's
@@ -1192,6 +1229,67 @@ def set_subject_sqft(lead, sqft=None):
 	# correction must not run SLA/assignment hooks or read as a lead edit.
 	frappe.db.set_value(subject_doctype(lead), lead, SQFT_FIELD, val, update_modified=False)
 	return {"ok": True, "sqft": val or None}
+
+
+def _built(facts) -> bool:
+	"""True when a real source (not the seller's pick-list bands) gives the subject
+	living area, bedrooms or a year built, i.e. there is a house on the lot."""
+	src = facts.get("source") or {}
+	return any(
+		_num(facts.get(k)) and src.get(k) in ("redfin", "zillow", "listing", "manual")
+		for k in ("sqft", "beds", "year_built")
+	)
+
+
+def _house_type(ptype, built, others):
+	"""(type, how) for a subject whose record says land while a house stands on it:
+	the first non-land type from `others` [(source, type)], else Single Family
+	(how = "default"). (ptype, None) when there is nothing to correct."""
+	if not ptype or not built or not _LAND_RX.search(str(ptype)):
+		return ptype, None
+	for how, t in others:
+		if t and not _LAND_RX.search(str(t)):
+			return t, how
+	return "Single Family", "default"
+
+
+def _rep_home_type(name):
+	"""The home type a rep set for this subject (an `ai_pricer.HOME_TYPES` key), or None."""
+	try:
+		from crm.api import ai_pricer
+
+		t = ai_pricer.subject_facts(name).get("type")
+	except Exception:
+		return None
+	return t if t in HOME_TYPE_LABELS else None
+
+
+@frappe.whitelist()
+def set_subject_type(lead, home_type=None):
+	"""Set (or clear, with blank) the subject's home type. Team-wide, like the sqft.
+
+	Stored with the facts a rep types into Ask AI (`ai_subject_facts:<lead>`), so the
+	map pin, the Type filter ladder and every later Ask AI run all use it. Takes an
+	`ai_pricer.HOME_TYPES` key or its label ("Single Family")."""
+	_guard()
+	dt = subject_doctype(lead)
+	if not frappe.db.exists(dt, lead):
+		frappe.throw(_("Lead {0} does not exist.").format(lead), frappe.DoesNotExistError)
+	key = None
+	if home_type not in (None, ""):
+		by_label = {v.lower(): k for k, v in HOME_TYPE_LABELS.items()}
+		key = home_type if home_type in HOME_TYPE_LABELS else by_label.get(str(home_type).strip().lower())
+		if not key:
+			frappe.throw(_("Unknown home type {0}.").format(home_type))
+	from crm.api import ai_pricer
+
+	facts = ai_pricer.subject_facts(lead)
+	if key:
+		facts["type"] = key
+	else:
+		facts.pop("type", None)
+	frappe.db.set_default(ai_pricer.FACTS_KEY + lead, json.dumps(facts))
+	return {"ok": True, "home_type": key, "property_type": HOME_TYPE_LABELS.get(key)}
 
 
 def _comp_sqft_supported(dt="CRM Lead") -> bool:
