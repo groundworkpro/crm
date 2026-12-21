@@ -45,6 +45,7 @@ from crm.api.daily_standup import (
 	is_business_day,
 	TEN_DAY_SEQUENCE,
 	call_row_title,
+	is_new_lead,
 	is_sequence_call_task,
 	shows_refund_prompt,
 	previous_business_day,
@@ -1129,7 +1130,7 @@ def get_today_board(
 		for l in frappe.get_all(
 			"CRM Lead",
 			filters={"name": ["in", lead_names]},
-			fields=["name", "lead_name", "status", "lead_owner", "mobile_no", "phone", "email",
+			fields=["name", "lead_name", "status", "lead_owner", "mobile_no", "phone", "email", "creation",
 			        "property_address", "property_city", "property_state", "property_zip"]
 		        + [
 			        f for f in ("zillow_zpid", "zillow_fetched_at", "custom_non_refundable",
@@ -1159,6 +1160,27 @@ def get_today_board(
 		)
 	) if frappe.db.exists("DocType", "CRM Sequence Enrollment") else set()
 	has_refund_field = frappe.db.has_column("CRM Lead", "custom_refundable")
+	# Reached out = any outgoing call or text, ever. Until then a fresh lead
+	# sorts above every other To Call card (see `is_new_lead`).
+	contacted = set(frappe.db.sql_list(
+		"""
+		select distinct reference_docname from `tabCRM Call Log`
+		where reference_doctype='CRM Lead' and reference_docname in %(names)s
+		  and type='Outgoing'
+		""",
+		{"names": lead_names},
+	))
+	if frappe.db.exists("DocType", "Quo Message"):
+		contacted |= set(frappe.db.sql_list(
+			"""
+			select distinct reference_docname from `tabQuo Message`
+			where reference_doctype='CRM Lead' and reference_docname in %(names)s
+			  and direction='Outgoing'
+			  and coalesce(status, '') not in ('scheduled', 'canceled')
+			""",
+			{"names": lead_names},
+		))
+	now = now_datetime()
 
 	# One open task per lead for the card. Fetch once for the whole board rather
 	# than issuing a query per card; due tasks sort before undated tasks.
@@ -1274,6 +1296,7 @@ def get_today_board(
 			r.get("total_calls") or max(1, int(r.get("calls_needed") or 1))
 		)
 		r["priority_key"] = _priority_key(r.phase, r.call_number)
+		r["is_new"] = is_new_lead(l.get("creation"), r.lead in contacted, now)
 		# A Done card shows the task the rep just finished. Everywhere else the
 		# soonest OPEN task leads — but a task completed today is still shown when
 		# there is no open one, so ticking the card's checkbox doesn't make the row
@@ -1341,6 +1364,7 @@ def get_today_board(
 	to_call = [r for r in rows if r.state == "To Call"]
 	to_call.sort(
 		key=lambda r: (
+			not r.is_new,
 			priority_rank.get(r.priority_key, len(priority_rank)),
 			r.sort_order,
 			r.name,

@@ -593,6 +593,16 @@ def reply_card_updates(cards, replies):
 		latest = max(mine, key=lambda c: get_datetime(c.get("resolved_at") or "1970-01-01"))
 		out.append((latest["name"], True, reason))
 	return out
+#: A lead nobody has called or texted yet tops the Today board for this long
+#: after it arrives (Lance, 2026-12-21: a $45k Facebook lead sat 34th of 46).
+NEW_LEAD_HOURS = 72
+
+
+def is_new_lead(created, contacted, now) -> bool:
+	"""Pure: arrived within NEW_LEAD_HOURS and we have not reached out yet."""
+	if contacted or not created:
+		return False
+	return (get_datetime(now) - get_datetime(created)).total_seconds() < NEW_LEAD_HOURS * 3600
 
 
 def last_contact_label(row, today) -> str:
