@@ -29,6 +29,7 @@ every open), an error for 15 minutes.
 Key: site_config `apivex_api_key`. Absent, everything here is a silent no-op.
 """
 
+import hashlib
 import json
 import re
 import threading
@@ -117,8 +118,13 @@ def _hrefs(body, limit):
 # ── Realtor estimate (subject tile) ──────────────────────────────────────────
 
 
-def _estimate_cache_key(lead):
-	return f"crm:realtor-estimate:v{ESTIMATE_CACHE_VERSION}:{lead}"
+def _estimate_cache_key(lead, address=""):
+	"""Per lead AND per address: a rep fixing the property address must get a
+	fresh lookup (and a fresh Realtor link), not the old house's for 30 days.
+	Case, punctuation and spacing don't count as a change."""
+	norm = " ".join(re.findall(r"[a-z0-9]+", str(address or "").lower()))
+	digest = hashlib.sha1(norm.encode()).hexdigest()[:12]
+	return f"crm:realtor-estimate:v{ESTIMATE_CACHE_VERSION}:{lead}:{digest}"
 
 
 def _get_json(path, params, key, timeout=TIMEOUT):
@@ -226,7 +232,7 @@ def start_realtor_estimate(doc):
 	address = str(doc.get("property_address") or "").strip()
 	if not key or not address:
 		return None
-	ckey = _estimate_cache_key(doc.name)
+	ckey = _estimate_cache_key(doc.name, address)
 	try:
 		cached = frappe.cache().get_value(ckey)
 	except Exception:
