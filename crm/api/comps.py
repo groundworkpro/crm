@@ -852,6 +852,16 @@ def _subject_facts(doc, redfin_rec=None):
 	facts["sqft_override"] = override or None
 	facts["sqft_override_supported"] = _sqft_override_supported(doc.doctype)
 
+	# A rep's beds / baths outrank every source too (the seller's form said 1 bd on
+	# a 4 bd house, 5205 Marietta Dr S; Exe, 2026-12-30). Stored with Ask AI's facts
+	# like the home type, so the ladder, the tray deltas and Ask AI's runs agree.
+	for key, n in _rep_rooms(doc.name).items():
+		facts[f"{key}_band"] = [n, n]
+		facts[f"{key}_exact"] = True
+		facts[key] = n
+		facts[f"{key}_label"] = _band_label((n, n, True))
+		facts["source"][key] = "manual"
+
 	r_type = (redfin_facts or {}).get("property_type")
 	z_type = (zillow or {}).get("property_type")
 	l_type = (listing or {}).get("property_type")
@@ -1262,6 +1272,51 @@ def _rep_home_type(name):
 	except Exception:
 		return None
 	return t if t in HOME_TYPE_LABELS else None
+
+
+def _rep_rooms(name):
+	"""{'beds': int, 'baths': float} a rep set for this subject (either may be absent)."""
+	try:
+		from crm.api import ai_pricer
+
+		f = ai_pricer.subject_facts(name)
+	except Exception:
+		return {}
+	return {k: f[k] for k in ("beds", "baths") if f.get(k)}
+
+
+def _room_count(val, what, step):
+	"""None for blank (clear), else a count in `step` increments, 0 < n <= 50."""
+	if val in (None, ""):
+		return None
+	n = _num(val)
+	if n is None or n <= 0 or n > 50 or (n / step) != int(n / step):
+		frappe.throw(_("{0} must be a positive number.").format(what))
+	return int(n) if float(n).is_integer() else float(n)
+
+
+@frappe.whitelist()
+def set_subject_rooms(lead, beds=None, baths=None):
+	"""Set the subject's bedrooms and bathrooms. Team-wide, like the sqft and type.
+
+	Blank clears that one back to the records. Stored with Ask AI's subject facts
+	(`ai_subject_facts:<lead>`), so Ask AI's next run on the lead uses the same
+	numbers. Baths take halves (2.5)."""
+	_guard()
+	dt = subject_doctype(lead)
+	if not frappe.db.exists(dt, lead):
+		frappe.throw(_("Lead {0} does not exist.").format(lead), frappe.DoesNotExistError)
+	new = {"beds": _room_count(beds, _("Bedrooms"), 1), "baths": _room_count(baths, _("Bathrooms"), 0.5)}
+	from crm.api import ai_pricer
+
+	facts = ai_pricer.subject_facts(lead)
+	for k, v in new.items():
+		if v is None:
+			facts.pop(k, None)
+		else:
+			facts[k] = v
+	frappe.db.set_default(ai_pricer.FACTS_KEY + lead, json.dumps(facts))
+	return {"ok": True, "beds": facts.get("beds"), "baths": facts.get("baths")}
 
 
 @frappe.whitelist()

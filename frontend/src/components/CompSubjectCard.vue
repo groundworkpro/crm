@@ -51,6 +51,17 @@
       </div>
       <div class="mt-0.5 flex flex-wrap items-center gap-x-1 text-xs text-ink-gray-7">
         <span>{{ facts }}</span>
+        <!-- Beds/baths: the seller's web form is often wrong ("1 Bedroom" on a
+             4 bd house) and the bed/bath filters key off these. -->
+        <button
+          v-if="canEditSqft && !editingRooms"
+          class="rounded px-1 text-2xs text-ink-gray-5 transition hover:bg-surface-gray-2 hover:text-ink-gray-8"
+          :title="__('Edit bedrooms and bathrooms')"
+          @click.stop="startRoomsEdit"
+        >
+          {{ manualRooms ? __('Manual bd/ba') : __('bd/ba') }}
+          <FeatherIcon name="edit-2" class="inline size-2.5" />
+        </button>
         <!-- Zillow's sqft is sometimes simply wrong about the one house being
              priced, and everything downstream (filter ladder, ± deltas, repair
              totals) keys off it — so the correction lives right on the fact.
@@ -102,6 +113,41 @@
           @click.stop="clearType"
         />
         <Button size="sm" variant="ghost" icon="x" @click.stop="editingType = false" />
+      </div>
+      <div v-if="editingRooms" class="mt-1 flex items-center gap-1" @click.stop>
+        <input
+          ref="bedsInput"
+          v-model="bedsDraft"
+          type="text"
+          inputmode="numeric"
+          :placeholder="__('beds')"
+          :title="__('Bedrooms')"
+          class="h-6 w-12 rounded border border-outline-gray-2 bg-surface-white px-1.5 text-xs text-ink-gray-9 focus:border-outline-gray-4 focus:outline-none"
+          @keydown.enter.prevent="saveRooms"
+          @keydown.esc.prevent="editingRooms = false"
+        />
+        <span class="text-2xs text-ink-gray-5">{{ __('bd') }}</span>
+        <input
+          v-model="bathsDraft"
+          type="text"
+          inputmode="decimal"
+          :placeholder="__('baths')"
+          :title="__('Bathrooms (halves allowed, e.g. 2.5)')"
+          class="h-6 w-12 rounded border border-outline-gray-2 bg-surface-white px-1.5 text-xs text-ink-gray-9 focus:border-outline-gray-4 focus:outline-none"
+          @keydown.enter.prevent="saveRooms"
+          @keydown.esc.prevent="editingRooms = false"
+        />
+        <span class="text-2xs text-ink-gray-5">{{ __('ba') }}</span>
+        <Button size="sm" variant="solid" :label="__('Save')" @click.stop="saveRooms" />
+        <Button
+          v-if="manualRooms"
+          size="sm"
+          variant="subtle"
+          :label="__('Reset')"
+          :title="__('Clear the manual beds/baths and go back to the records')"
+          @click.stop="clearRooms"
+        />
+        <Button size="sm" variant="ghost" icon="x" @click.stop="editingRooms = false" />
       </div>
       <div v-if="editingSqft" class="mt-1 flex items-center gap-1" @click.stop>
         <input
@@ -178,7 +224,47 @@ const props = defineProps({
   // Off in practice runs: the override is a team-wide fact write on the lead.
   canEditSqft: { type: Boolean, default: false },
 })
-const emit = defineEmits(['open', 'street', 'saveSqft', 'saveType'])
+const emit = defineEmits(['open', 'street', 'saveSqft', 'saveType', 'saveRooms'])
+
+// --- manual beds / baths -------------------------------------------------
+// Stored with Ask AI's facts, like the type. Blank clears that one.
+const editingRooms = ref(false)
+const bedsDraft = ref('')
+const bathsDraft = ref('')
+const bedsInput = ref(null)
+const manualRooms = computed(() => {
+  const src = props.subject?.source || {}
+  return src.beds === 'manual' || src.baths === 'manual'
+})
+
+function startRoomsEdit() {
+  const s = props.subject || {}
+  bedsDraft.value = s.beds_exact && s.beds ? String(s.beds) : ''
+  bathsDraft.value = s.baths_exact && s.baths ? String(s.baths) : ''
+  editingRooms.value = true
+  nextTick(() => bedsInput.value?.focus())
+}
+
+function roomNum(v, step) {
+  const t = String(v ?? '').trim()
+  if (!t) return null
+  const n = Number(t.replace(/[^0-9.]/g, ''))
+  if (!Number.isFinite(n) || n <= 0 || n > 50) return undefined
+  return Math.round(n / step) * step
+}
+
+function saveRooms() {
+  const beds = roomNum(bedsDraft.value, 1)
+  const baths = roomNum(bathsDraft.value, 0.5)
+  if (beds === undefined || baths === undefined) return
+  editingRooms.value = false
+  emit('saveRooms', { beds, baths })
+}
+
+function clearRooms() {
+  editingRooms.value = false
+  emit('saveRooms', { beds: null, baths: null })
+}
 
 // --- manual home type ----------------------------------------------------
 // Keys match ai_pricer.HOME_TYPES: the type is stored with Ask AI's facts.

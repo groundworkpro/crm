@@ -586,6 +586,7 @@
                 @street="openStreetView(null)"
                 @save-sqft="saveSubjectSqft"
                 @save-type="saveSubjectType"
+                @save-rooms="saveSubjectRooms"
               />
 
               <!-- Ask AI's comps, separate from the rep's board so the two can be
@@ -3196,6 +3197,26 @@ async function saveSubjectType(homeType) {
     await load()
   } catch (e) {
     toast.error(e.messages?.[0] || __('Could not update the home type.'))
+  }
+}
+
+/**
+ * Save the subject's bedrooms / bathrooms (null clears that one), then reload:
+ * the bed/bath filters and the ± deltas are derived server-side. Ask AI's next
+ * run on this lead uses the same numbers.
+ */
+async function saveSubjectRooms({ beds, baths } = {}) {
+  if (!props.lead || isPractice.value) return
+  try {
+    await call('crm.api.comps.set_subject_rooms', {
+      lead: props.lead,
+      beds: beds == null ? '' : beds,
+      baths: baths == null ? '' : baths,
+    })
+    toast.success(beds || baths ? __('Beds/baths updated') : __('Back to the records\' beds/baths'))
+    await load()
+  } catch (e) {
+    toast.error(e.messages?.[0] || __('Could not update the beds/baths.'))
   }
 }
 
