@@ -1315,7 +1315,7 @@ def set_subject_rooms(lead, beds=None, baths=None):
 			facts.pop(k, None)
 		else:
 			facts[k] = v
-	frappe.db.set_default(ai_pricer.FACTS_KEY + lead, json.dumps(facts))
+	ai_pricer.store_facts(lead, facts)
 	return {"ok": True, "beds": facts.get("beds"), "baths": facts.get("baths")}
 
 
@@ -1343,7 +1343,7 @@ def set_subject_type(lead, home_type=None):
 		facts["type"] = key
 	else:
 		facts.pop("type", None)
-	frappe.db.set_default(ai_pricer.FACTS_KEY + lead, json.dumps(facts))
+	ai_pricer.store_facts(lead, facts)
 	return {"ok": True, "home_type": key, "property_type": HOME_TYPE_LABELS.get(key)}
 
 

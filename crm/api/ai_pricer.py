@@ -343,13 +343,26 @@ def subject_facts(lead: str) -> dict:
 		return {}
 
 
+def store_facts(lead: str, facts: dict) -> None:
+	"""Write a lead's saved facts and drop the cached defaults again AFTER commit.
+
+	Frappe clears the `defaults` cache inside the transaction, so on a busy site
+	another request re-caches the old value before this commit lands and every
+	read keeps the stale facts (a beds/baths edit that "saved" but never showed,
+	CRM-LEAD-2026-02465, 2026-12-30)."""
+	frappe.db.set_default(FACTS_KEY + lead, json.dumps(facts))
+	after = getattr(frappe.db, "after_commit", None)
+	if after is not None:
+		after.add(lambda: frappe.cache.hdel("defaults", "__default"))
+
+
 def save_facts(lead: str, facts) -> dict:
 	"""Merge what the rep typed into the lead's saved facts; every later price / 13-steps run on it uses them."""
 	new = clean_facts(facts)
 	if not new:
 		return subject_facts(lead)
 	merged = {**subject_facts(lead), **new}
-	frappe.db.set_default(FACTS_KEY + lead, json.dumps(merged))
+	store_facts(lead, merged)
 	return merged
 
 
