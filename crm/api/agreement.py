@@ -358,6 +358,7 @@ def _resolve_template_ids(
 	want_resale: bool = False,
 	want_subto_hybrid: bool = False,
 	want_custom_amendment: bool = False,
+	want_standard_dec2026: bool = False,
 ):
 	"""Resolve the template id(s) for this deal; newest id wins per match.
 
@@ -371,6 +372,14 @@ def _resolve_template_ids(
 	  SubTo Purchase Agreement - One Seller / - Two Sellers (Buyer + Seller(s))
 	  Resale Purchase Agreement - One Seller / - Two Sellers (Buyer + Seller(s))
 	  SubTo Hybrid Purchase Agreement - One Seller / - Two Sellers (Buyer + Seller(s))
+	  Standard Purchase Agreement (Dec 2026) - One Seller / - Two Sellers (Buyer + Seller(s))
+
+	Standard Purchase Agreement (Dec 2026) (2026-12-31, Dennis) is his one-page
+	"STANDARD REAL ESTATE PURCHASE AGREEMENT": one inspect-and-close window,
+	earnest money due after due diligence, assignment allowed. It is offered
+	ALONGSIDE the v4 Standard, not instead of it. Built by
+	frappe-crm-deploy/agreements/standard-dec2026. Its name starts with
+	"Standard", not "Purchase Agreement", so the Standard match never picks it.
 
 	Custom Amendment (2026-12-10, Dennis) is the Amendment with the checkbox
 	lines replaced by one free-text box, "Amendment Terms", that says whatever
@@ -437,6 +446,12 @@ def _resolve_template_ids(
 		if not termination:
 			frappe.throw(_("No matching DocuSeal Unilateral Termination template was found."))
 		return [termination["id"]], termination["name"]
+
+	if want_standard_dec2026:
+		dec = _best(lambda n: n.startswith("Standard Purchase Agreement (Dec 2026)") and (("Two" in n) == want_two))
+		if not dec:
+			frappe.throw(_("No matching DocuSeal Standard Purchase Agreement (Dec 2026) template was found."))
+		return [dec["id"]], dec["name"]
 
 	if want_subto_hybrid:
 		hybrid = _best(lambda n: n.startswith("SubTo Hybrid Purchase Agreement") and (("Two" in n) == want_two))
@@ -600,6 +615,7 @@ def create_docuseal_agreement(
 	want_subto = template_key in ("subto", "subject_to", "subject-to")
 	want_subto_hybrid = template_key in ("subto_hybrid", "subto-hybrid", "hybrid")
 	want_resale = template_key in ("resale", "no_assignment", "no-assignment")
+	want_standard_dec2026 = template_key in ("standard_dec2026", "standard-dec2026")
 	# `two_sellers` arrives as a seller *count* ("1" / "2") from the modal, so
 	# "1" must mean one seller — don't run it through the generic `_truthy`
 	# (which treats "1" as true and wrongly demands a second seller).
@@ -625,7 +641,7 @@ def create_docuseal_agreement(
 
 	template_ids, template_title = _resolve_template_ids(
 		want_aif, want_two, want_amendment, want_cancellation, want_termination, want_subto,
-		want_resale, want_subto_hybrid, want_custom_amendment,
+		want_resale, want_subto_hybrid, want_custom_amendment, want_standard_dec2026,
 	)
 
 	subject = _subject_facts(leaddoc, propdoc)
@@ -658,6 +674,23 @@ def create_docuseal_agreement(
 			"Property Owner": seller1_name,
 			"Phone": (leaddoc.get("mobile_no") or leaddoc.get("phone") or "").strip(),
 			"Property Address": addr,
+			"Signer Name": buyer_name,
+		})
+	elif want_standard_dec2026:
+		# Dennis's Dec 2026 one-page Standard. Fields: Agreement Date, Seller
+		# Name(s), Buyer Name, Property Address, Purchase Price, Closing Days
+		# ("___ calendar days from ratification to inspect and close"), Earnest
+		# Money, Additional Terms, Signer Name (+ signatures, signing dates,
+		# initials). Purchase Price is per-deal and required, so the rep types it;
+		# the rest are editable defaults.
+		buyer_values = _clean({
+			"Agreement Date": frappe.utils.nowdate(),
+			"Seller Name(s)": sellers_joined,
+			"Buyer Name": "Groundwork Ventures Inc.",
+			"Property Address": addr,
+			"Closing Days": "30",
+			"Earnest Money": "100",
+			"Additional Terms": "None.",
 			"Signer Name": buyer_name,
 		})
 	elif want_subto_hybrid:
