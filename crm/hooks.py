@@ -304,9 +304,11 @@ doc_events = {
 	# (OpenPhone) contacts so every buyer's number shows their name on calls
 	# and texts: push on create/edit, tombstone-unlink on delete; the pull
 	# side is the sync_all cron below. See crm/api/quo_contacts.py.
+	# Saving a buyer also deletes the empty seller lead Knock made for the same
+	# number (crm/api/buyer_dupes.py).
 	"CRM Buyer": {
-		"after_insert": ["crm.api.quo_contacts.on_buyer_after_insert"],
-		"on_update": ["crm.api.quo_contacts.on_buyer_update"],
+		"after_insert": ["crm.api.quo_contacts.on_buyer_after_insert", "crm.api.buyer_dupes.on_buyer_saved"],
+		"on_update": ["crm.api.quo_contacts.on_buyer_update", "crm.api.buyer_dupes.on_buyer_saved"],
 		"on_trash": ["crm.api.quo_contacts.on_buyer_trash"],
 	},
 	# CRM Lead Buyer (ops doctype) is the buyer↔property engagement row: on

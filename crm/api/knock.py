@@ -250,6 +250,20 @@ def _address(value):
 	return re.sub(r"\s+", " ", str(value or "").split(",")[0]).strip().lower()
 
 
+def buyer_duplicate_gone(thread, anchor):
+	"""The lead Knock remembers was deleted because the number was saved as a
+	buyer (crm.api.buyer_dupes): answer Knock's sync as a no-op instead of an
+	error it would retry every minute. A Send to CRM (create) still goes on."""
+	if anchor or thread.create or not thread.crm_id or frappe.db.exists("CRM Lead", thread.crm_id):
+		return None
+	from crm.api.buyer_dupes import is_buyer_number
+
+	buyer = is_buyer_number(thread.phone)
+	if not buyer:
+		return None
+	return {"id": thread.crm_id, "owner": thread.owner, "stale": True, "added": 0, "buyer": buyer}
+
+
 def _lead(thread, anchor):
 	if anchor:
 		name = anchor.reference_name
@@ -311,6 +325,9 @@ def sync(payload):
 		try:
 			anchor = frappe.get_doc("Comment", anchor_name) if frappe.db.exists("Comment", anchor_name) else None
 			meta = json.loads(anchor.content) if anchor else {}
+			gone = buyer_duplicate_gone(thread, anchor)
+			if gone:
+				return gone
 			doc = _lead(thread, anchor)
 			doc.check_permission("write")
 			if anchor and int(meta.get("revision", 0)) >= thread.revision:
