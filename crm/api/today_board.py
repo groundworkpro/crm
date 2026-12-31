@@ -1269,6 +1269,9 @@ def get_today_board(
 		incoming_by_lead = {row.n: row.last_incoming_text for row in incoming}
 
 	from crm.api.address_resolve import address_incomplete
+	from crm.api.knock import knock_urls
+
+	knock_by_lead = knock_urls(lead_names)
 
 	for r in rows:
 		l = leads.get(r.lead) or {}
@@ -1316,6 +1319,7 @@ def get_today_board(
 		r["has_task"] = bool(open_task)
 		r["in_cadence"] = (r.get("phase") or "") in CADENCE_PHASES
 		r["last_incoming_text"] = incoming_by_lead.get(r.lead)
+		r["knock_url"] = knock_by_lead.get(r.lead)
 
 	# The owner selector lists everyone who has cards today, counted BEFORE the
 	# owner filter, so a rep with an empty board can still see whose board has

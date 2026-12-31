@@ -18,6 +18,15 @@
       />
       <AssignTo v-model="assignees.data" doctype="CRM Lead" :docname="leadId" />
       <Button v-if="workspace.isNext" variant="subtle" iconLeft="message-square" :label="__('Team chat')" @click="openLeadChat" />
+      <!-- Pushed from Knock: open its conversation there, texts or not. -->
+      <Button
+        v-if="knockUrl.data"
+        variant="subtle"
+        iconLeft="external-link"
+        :label="__('Knock')"
+        :title="__('Open this lead in Knock')"
+        @click="openKnock"
+      />
       <Dropdown
         v-if="doc && document.statuses"
         :options="statuses"
@@ -564,6 +573,19 @@ const router = useRouter()
 const props = defineProps({
   leadId: { type: String, required: true },
 })
+
+const knockUrl = createResource({
+  url: 'crm.api.knock.lead_url',
+  makeParams: () => ({ lead: props.leadId }),
+  auto: true,
+})
+watch(
+  () => props.leadId,
+  () => knockUrl.reload(),
+)
+function openKnock() {
+  if (knockUrl.data) window.open(knockUrl.data, '_blank', 'noopener')
+}
 
 const reload = ref(false)
 const activities = ref(null)

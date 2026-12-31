@@ -264,6 +264,16 @@
                     <FeatherIcon name="message-square" class="size-3.5" />
                   </button>
                 </Tooltip>
+                <!-- Pushed from Knock: open its conversation there, texts or not. -->
+                <Tooltip v-if="item.knock_url" :text="__('Open in Knock')">
+                  <a
+                    :href="item.knock_url"
+                    target="_blank"
+                    rel="noopener"
+                    class="flex h-6 items-center rounded px-1 text-xs text-ink-blue-3 hover:bg-surface-blue-1"
+                    @click.stop
+                  >Knock ↗</a>
+                </Tooltip>
               </div>
             </div>
 

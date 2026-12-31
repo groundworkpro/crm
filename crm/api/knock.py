@@ -585,3 +585,62 @@ def _human_activity(digits, lead_names, since):
 			"at": r.get("at"),
 		})
 	return text_rows, call_rows
+
+
+# ---- "Open in Knock" (Exe, 2026-12-30) ------------------------------------
+# The "Knock ↗" link only rode on mirrored texts, so a lead Knock pushed after a
+# call (no texts yet) had no way back to its Knock conversation. Every pushed
+# lead has the anchor comment, so the link comes from there.
+KNOCK_BASE = "https://knock.groundworkpro.com"
+
+
+def url_from_anchor(content):
+	"""The Knock conversation link in an anchor comment's JSON, or None.
+	Older anchors may hold only the id; the link is built from it then."""
+	try:
+		meta = json.loads(content or "")
+	except (TypeError, ValueError):
+		return None
+	if not isinstance(meta, dict):
+		return None
+	url = meta.get("knock_url")
+	if isinstance(url, str) and url.startswith("https://"):
+		return url
+	kid = meta.get("knock_id")
+	if isinstance(kid, str) and kid:
+		from urllib.parse import quote
+
+		return f"{KNOCK_BASE}/?lead={quote(kid, safe='')}"
+	return None
+
+
+def knock_urls(lead_names):
+	"""{lead: Knock conversation link} for the leads Knock has pushed."""
+	names = [n for n in (lead_names or []) if n]
+	if not names:
+		return {}
+	out = {}
+	for c in frappe.get_all(
+		"Comment",
+		filters={
+			"reference_doctype": "CRM Lead",
+			"reference_name": ["in", names],
+			"comment_type": "Info",
+			"content": ["like", '%"knock_id"%'],
+		},
+		fields=["reference_name", "content"],
+		order_by="creation desc",
+		limit_page_length=0,
+	):
+		if c.reference_name not in out:
+			url = url_from_anchor(c.content)
+			if url:
+				out[c.reference_name] = url
+	return out
+
+
+@frappe.whitelist()
+def lead_url(lead):
+	"""The lead page's "Knock" button: its Knock conversation link, or None."""
+	frappe.get_doc("CRM Lead", lead).check_permission("read")
+	return knock_urls([lead]).get(lead)
