@@ -30,7 +30,7 @@
           v-model="template"
           :options="[
             { label: __('Standard (no novation)'), value: 'standard' },
-            { label: __('Standard, one page (Dennis, Dec 2026)'), value: 'standard_dec2026' },
+            { label: __('Standard, one page (Dec 2026)'), value: 'standard_dec2026' },
             { label: __('Standard, no assignment (we resell after closing)'), value: 'resale' },
             { label: __('Novation (+ Attorney-in-Fact page)'), value: 'novation' },
             { label: __('SubTo (buyer takes over the existing mortgage)'), value: 'subto' },
